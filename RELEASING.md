@@ -13,7 +13,7 @@ as an update. Publishing a version is one command: push a tag.
 2. In this folder:
 
    ```
-   git remote add origin https://github.com/<you>/situational-gear.git
+   git remote add origin https://github.com/bananaman635/situational-gear.git
    git push -u origin main
    ```
 
@@ -41,7 +41,7 @@ Every push to `main` also runs the tests (Actions tab, "Tests").
 1. Install WowUp (wowup.io), version 2.24.1 or newer. Older versions do not know WoW: Forever.
 2. In WowUp's client picker choose **World of Warcraft: Forever**. If it is missing,
    Options → add the `Wow.exe` in the `_forever_` folder.
-3. Get Addons → **Install from URL** → paste `https://github.com/<you>/situational-gear`
+3. Get Addons → **Install from URL** → paste `https://github.com/bananaman635/situational-gear`
    → Install.
 4. Updates then show up in My Addons like any other addon.
 
