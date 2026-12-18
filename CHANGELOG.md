@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.0.0
+- First release for the guild, installed and updated through WowUp. Same as 1.0.0-rc6 below.
+
 ## 1.0.0-rc6
 - **Alert motion ("Drop"):** the alert fades in while settling down 12 px into place, and leaves by lifting 8 px and fading. When a swap is confirmed, "Equipped" fades in green, the icon edge flashes green, and the alert leaves 1.6 s later. Entering combat still removes it instantly.
 - **Default alert spot:** centre 382 px right of and 7 px below the screen centre (EllesmereUI coordinates 382, -7). A spot you saved yourself is kept; Reset in Move frames goes to the new default.
