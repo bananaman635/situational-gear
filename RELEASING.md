@@ -17,8 +17,7 @@ as an update. Publishing a version is one command: push a tag.
    git push -u origin main
    ```
 
-3. On GitHub: Settings → Actions → General → Workflow permissions → "Read and write
-   permissions" (lets the release job create releases). No other secrets are needed.
+Nothing else to configure: the release job uses GitHub's built-in token, no secrets.
 
 ## Publishing a version
 
