@@ -33,7 +33,7 @@ local function help()
   print("  /sg items  - list the situational items you're wearing or carrying")
   print("  /sg best  - what to swap to right now (and why)")
   print("  /sg popup  - show the alert again (/sg popup reset puts it back at the top of the screen)")
-  print("  /sg test  - show a test alert (again for another biome)")
+  print("  /sg test  - show a test alert (again for another biome); /sg test note - a test swap note")
   print("  /sg move  - unlock the alert and biome label to drag them (again to lock)")
   print("  /sg ignore <item>  - never suggest that item (shift-click Equip on the alert does the same); /sg unignore <item>")
   print("  /sg slot trinket top|bottom|auto  - which trinket comes off when SG swaps one in (same for ring)")
@@ -55,7 +55,7 @@ SlashCmdList.SITUATIONALGEAR = function(msg)
     SG:Print(SG:DescribeContext(false))
   elseif cmd == "debug" then
     SG.db.debug = not SG.db.debug
-    SG:Print("debug %s", SG.db.debug and "on" or "off")
+    SG:Print(SG.db.debug and "debug on until you log out or /reload (/sg debug again to stop)" or "debug off")
   elseif cmd == "tag" or cmd == "untag" then
     local t = SG.ctx.target
     if not t then SG:Print("target an enemy first"); return end
@@ -120,7 +120,9 @@ SlashCmdList.SITUATIONALGEAR = function(msg)
     SG:SetUnlocked(on)
     SG:Print(on and "frames unlocked: drag the alert and biome label, then Done (or /sg move) to lock" or "frames locked")
   elseif cmd == "test" then
-    if not SG:TestAlert() then SG:Print("no biome items in the data to show") end
+    if rest:lower() == "note" then
+      if not SG:TestNote() then SG:Print("no biome items in the data to show") end
+    elseif not SG:TestAlert() then SG:Print("no biome items in the data to show") end
   elseif cmd == "groups" then
     SG:Print("enemy groups: %s", groupList())
   elseif cmd == "about" then

@@ -1,5 +1,6 @@
 -- Options: SG's own settings window (type /sg, or the button in Esc > Options > AddOns).
--- Four pages: Right now (what's boosted where you are), Alerts, Display, Ignored items. Nothing needs typed commands.
+-- Five pages: Right now (what's boosted where you are), Alerts, Display, Gear guide (every bonus item and where it
+-- drops), Ignored items. Nothing needs typed commands.
 local _, SG = ...
 local S = SG.Style
 local C = S.C
@@ -202,8 +203,18 @@ local function pairDesc(group)
   return string.format("Always takes off your %s %s%s.", SG.PAIR_POS[n], what, name and (": " .. name) or " (empty right now)")
 end
 
+local NOTES = { "all", "problems", "off" }
+
 local function buildAlerts(page)
   local y = pageTitle(page, "Alerts")
+  -- previews, top right beside the title
+  ui.testNote = S.Button(page, "Test note", 80)
+  ui.testNote:SetPoint("TOPRIGHT", 0, 5)
+  ui.testNote:SetScript("OnClick", function() SG:TestNote() end)
+  ui.test = S.Button(page, "Test alert", 80)
+  ui.test:SetPoint("RIGHT", ui.testNote, "LEFT", -8, 0)
+  ui.test:SetScript("OnClick", function() SG:TestAlert() end)
+
   ui.when = S.Segmented(page, WHEN, function(i)
     SG.char.autoSwap = (i == 2) or nil
     SG.db.popupOff = (i == 3)
@@ -213,6 +224,15 @@ local function buildAlerts(page)
     SG:RefreshOptions()
   end)
   y = row(page, y, "When a bonus turns on", "Ask shows the alert. Swap equips it for you before the pull.", ui.when)
+
+  ui.putBack = S.Switch(page, function(v)
+    SG.db.putBack = v and true or false
+    if SG.RefreshRecommendation then SG.RefreshRecommendation("put back setting") end
+  end)
+  y = row(page, y, "Put my usual gear back", "When the bonus ends, swap back what SG took off.", ui.putBack)
+
+  ui.notes = S.Segmented(page, { "All", "Problems", "Off" }, function(i) SG.db.notes = NOTES[i] end)
+  y = row(page, y, "Notes after swaps", "What Swap mode changed, with Undo.", ui.notes)
 
   local function pair(group, heading)
     local seg = S.Segmented(page, { "Auto", "Top", "Bottom" }, function(i)
@@ -230,10 +250,6 @@ local function buildAlerts(page)
 
   ui.sound = S.Switch(page, function(v) SG.db.sound = v and true or false end)
   y = row(page, y, "Sound", "A short chime when the alert appears.", ui.sound)
-
-  ui.test = S.Button(page, "Show test", 80)
-  ui.test:SetScript("OnClick", function() SG:TestAlert() end)
-  y = row(page, y, "Test alert", "Preview the alert with real items. Click again for another biome.", ui.test)
 end
 
 ------------------------------------------------------------------ page: Display
@@ -261,6 +277,359 @@ local function buildDisplay(page)
   y, r = row(page, y, "Move frames", "Grid, snapping and coordinates. Esc or Done to finish.", ctl)
   ui.moveDesc = r.desc
 end
+
+------------------------------------------------------------------ page: Gear guide
+-- Every item with a biome or creature-type bonus, grouped, with where it comes from (Data\Sources.lua).
+local GUIDE_LIST_W, GUIDE_GAP, GUIDE_ROW_H, GUIDE_ROW_GAP = 156, 12, 44, 2
+local GUIDE_ITEMS_W = CONTENT_W - GUIDE_LIST_W - GUIDE_GAP
+local GUIDE_GROUP_ROWS, GUIDE_ITEM_ROWS = 10, 6
+local PAGE_H = H - HEADER - 1 - PAD_Y * 2
+
+local SHORT = { CAVERN = "Caverns", STRONGHOLD = "Strongholds", HAUNTED = "Haunted", VOLCANIC = "Volcanic", SWAMP = "Swamps",
+                SNOWY = "Snowy", MOUNTAIN = "Mountains", WASTELAND = "Wasteland", DESERT = "Desert", FOREST = "Forests" }
+local MOB_NAME = { BEAST = "Beasts", DEMON = "Demons", DRAGONKIN = "Dragonkin", ELEMENTAL = "Elementals", GIANT = "Giants",
+                   HUMANOID = "Humanoids", MECHANICAL = "Mechanicals", UNDEAD = "Undead" }
+local GUIDE_STAT = { ATTACK_POWER = "Attack Power", RANGED_ATTACK_POWER = "Ranged Attack Power", SPELL_DAMAGE = "Spell Damage",
+  HEALING_POWER = "Healing", M_P5 = "Mana per 5 sec", MP5 = "Mana per 5 sec", SPIRIT = "Spirit", STRENGTH = "Strength",
+  AGILITY = "Agility", STAMINA = "Stamina", INTELLECT = "Intellect", SPELL_PIERCING = "Spell Penetration",
+  BLOCK_RATING = "Block", CRIT_RATING = "Crit", HIT_RATING = "Hit", DEFENSE_RATING = "Defense", ARMOR = "Armor",
+  FIRE_RESISTANCE = "Fire Resistance", FROST_RESISTANCE = "Frost Resistance", NATURE_RESISTANCE = "Nature Resistance",
+  SHADOW_RESISTANCE = "Shadow Resistance", ARCANE_RESISTANCE = "Arcane Resistance" }
+local SLOT_NAME = { TRINKET = "Trinket", FINGER = "Ring", NECK = "Neck", HEAD = "Head", SHOULDER = "Shoulder", BACK = "Back",
+  CHEST = "Chest", WRIST = "Wrist", HANDS = "Hands", WAIST = "Waist", LEGS = "Legs", FEET = "Feet", WEAPON = "Weapon",
+  RANGED = "Ranged", OFFHAND = "Off hand", SHIELD = "Shield" }
+local SOURCE_KIND = { drop = "Drop", quest = "Quest", vendor = "Vendor", rep = "Reputation", crafted = "Crafted", pvp = "PvP" }
+
+-- groups: { B = { [biome] = { entries } }, M = { [type key] = { entries } } }, entry = { id, d, s = stats or nil }
+local guideGroups
+local function guideData()
+  if guideGroups then return guideGroups end
+  local g = { B = {}, M = {} }
+  local function add(kind, key, id, d, stats)
+    local list = g[kind][key] or {}
+    g[kind][key] = list
+    for _, e in ipairs(list) do if e.id == id then return end end
+    list[#list + 1] = { id = id, d = d, s = stats }
+  end
+  for id, d in pairs(SG.Items) do
+    for _, a in ipairs(d.area or {}) do if S.BIOME[a.c] then add("B", a.c, id, d, a.s) end end
+    for _, k in ipairs(d.conds or {}) do if S.BIOME[k] then add("B", k, id, d) end end
+    for _, m in ipairs(d.mob or {}) do
+      for _, t in ipairs(m.c or {}) do if SG.CreatureTypes[t] then add("M", SG.CreatureTypes[t], id, d, m.s) end end
+    end
+    for _, t in ipairs(d.mobs or {}) do if SG.CreatureTypes[t] then add("M", SG.CreatureTypes[t], id, d) end end
+  end
+  for _, kind in pairs(g) do
+    for _, list in pairs(kind) do
+      table.sort(list, function(a, b)
+        if (a.d.ilvl or 0) ~= (b.d.ilvl or 0) then return (a.d.ilvl or 0) > (b.d.ilvl or 0) end
+        if a.d.n ~= b.d.n then return (a.d.n or "") < (b.d.n or "") end
+        return a.id < b.id
+      end)
+    end
+  end
+  guideGroups = g
+  return g
+end
+SG._guideData = guideData
+
+-- "+12 Attack Power, +6 Spell Damage" (melee and ranged attack power of the same size count once)
+local function guideBonus(e)
+  local s = e.s
+  if not s or next(s) == nil then
+    local fx = e.d.fx and e.d.fx[1] and e.d.fx[1].text
+    return fx or "Effect while here, no stat bonus", true
+  end
+  local keys = {}
+  for k in pairs(s) do keys[#keys + 1] = k end
+  table.sort(keys)
+  local res, out = 0, {}
+  for _, k in ipairs(keys) do if k:find("_RESISTANCE$") then res = res + 1 end end
+  local allRes = res == 5 and s.FIRE_RESISTANCE
+  if allRes then for _, k in ipairs(keys) do if k:find("_RESISTANCE$") and s[k] ~= allRes then allRes = nil end end end
+  for _, k in ipairs(keys) do
+    local skip = (k == "RANGED_ATTACK_POWER" and s.ATTACK_POWER == s[k]) or (allRes and k:find("_RESISTANCE$"))
+    if not skip then out[#out + 1] = string.format("+%s %s", tostring(s[k]), GUIDE_STAT[k] or k:lower()) end
+  end
+  if allRes then out[#out + 1] = string.format("+%d all resistances", allRes) end
+  return table.concat(out, ", ")
+end
+SG._guideBonus = guideBonus
+
+local function sourceText(src, colored)
+  if not src then return "Source unknown" end
+  local kind = SOURCE_KIND[src[1]] or src[1]
+  if colored then kind = "|cffb8a68c" .. kind .. "|r" end
+  local parts = { kind }
+  if src[2] and src[2] ~= "" and src[1] ~= "pvp" then parts[#parts + 1] = src[2] end
+  if src[3] and src[3] ~= "" then parts[#parts + 1] = src[3] end
+  return table.concat(parts, " · ")
+end
+SG._sourceText = sourceText
+
+local function ownedMap()
+  local m = {}
+  for _, it in ipairs(SG.inv and SG.inv.list or {}) do if it.id then m[it.id] = "In bags" end end
+  for slot = 1, 19 do
+    local id = SG.Safe(GetInventoryItemID("player", slot))
+    if id then m[id] = "Equipped" end
+  end
+  return m
+end
+
+local guide = { kind = "B", key = nil, query = "", offset = 0 }
+ui.guide = guide
+
+local function groupLabel(kind, key) return kind == "B" and S.BiomeLabel(key) or (MOB_NAME[key] or key) end
+
+local function guideFiltered(kind, key)
+  local list = guideData()[kind][key] or {}
+  local q = guide.query:lower()
+  if q == "" then return list end
+  local out = {}
+  for _, e in ipairs(list) do
+    local hit = (e.d.n or ""):lower():find(q, 1, true)
+    for _, src in ipairs(not hit and SG.Sources and SG.Sources[e.id] or {}) do
+      if ((src[2] or "") .. " " .. (src[3] or "")):lower():find(q, 1, true) then hit = true; break end
+    end
+    if hit then out[#out + 1] = e end
+  end
+  return out
+end
+SG._guideFiltered = guideFiltered
+
+local function guideKeys(kind)
+  local keys = {}
+  if kind == "B" then
+    for _, k in ipairs(S.BIOME_ORDER) do if guideData().B[k] then keys[#keys + 1] = k end end
+  else
+    for k in pairs(guideData().M) do keys[#keys + 1] = k end
+    table.sort(keys, function(a, b) return (MOB_NAME[a] or a) < (MOB_NAME[b] or b) end)
+  end
+  return keys
+end
+
+local refreshGuide
+
+local function guideTooltip(r)
+  local e = r.entry
+  if not e or not GameTooltip then return end
+  GameTooltip:SetOwner(r, "ANCHOR_RIGHT", 4, 0)
+  GameTooltip:SetItemByID(e.id)
+  GameTooltip:AddLine(" ")
+  local bonus, isText = guideBonus(e)
+  local where = guide.kind == "B" and ("in " .. S.BiomeLabel(guide.key) .. " areas") or ("against " .. (MOB_NAME[guide.key] or guide.key))
+  GameTooltip:AddLine(isText and bonus or (bonus .. " " .. where), C.green[1], C.green[2], C.green[3], true)
+  local srcs = SG.Sources and SG.Sources[e.id]
+  if srcs then
+    for _, src in ipairs(srcs) do GameTooltip:AddLine(sourceText(src, true), C.name[1], C.name[2], C.name[3], true) end
+  else
+    GameTooltip:AddLine("Source unknown", C.sub[1], C.sub[2], C.sub[3])
+  end
+  GameTooltip:Show()
+end
+
+local function buildGuide(page)
+  -- top: Biomes / Creature types, and search
+  ui.guideKind = S.Segmented(page, { "Biomes", "Creature types" }, function(i)
+    guide.kind = i == 1 and "B" or "M"
+    guide.key, guide.offset = nil, 0
+    refreshGuide()
+  end)
+  ui.guideKind:SetPoint("TOPLEFT", 0, 0)
+
+  local box = CreateFrame("EditBox", nil, page)
+  box:SetSize(132, 24)
+  box:SetPoint("TOPRIGHT", 0, 0)
+  box:SetAutoFocus(false)
+  box:SetFont(S.FontPath(), 11, "")
+  box:SetTextColor(C.text[1], C.text[2], C.text[3])
+  box:SetTextInsets(8, 8, 0, 0)
+  box:SetMaxLetters(40)
+  box.border = S.Border(box, 1, 1, 1, 0.10)
+  box.hint = S.Text(box, 11, C.dim)
+  box.hint:SetPoint("LEFT", 8, 0)
+  box.hint:SetText("Search items or zones")
+  box:SetScript("OnTextChanged", function(self)
+    local t = self:GetText() or ""
+    self.hint:SetShown(t == "")
+    if t ~= guide.query then guide.query, guide.offset = t, 0; refreshGuide() end
+  end)
+  box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+  box:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+  ui.guideSearch = box
+
+  local top = -24 - 12
+  -- left: the groups
+  ui.guideGroups = {}
+  for i = 1, GUIDE_GROUP_ROWS do
+    local b = CreateFrame("Button", nil, page)
+    b:SetSize(GUIDE_LIST_W, 24)
+    b:SetPoint("TOPLEFT", 0, top - (i - 1) * 26)
+    b.sel = S.Fill(b, 1, 1, 1, 0.06, "BACKGROUND"); b.sel:Hide()
+    b.hl = S.Fill(b, 1, 1, 1, 0.03, "BORDER"); b.hl:Hide()
+    b.glyph = S.Glyph(b, 12)
+    b.glyph:SetPoint("LEFT", 8, 0)
+    b.count = S.Text(b, 11, C.dim)
+    b.count:SetPoint("RIGHT", -8, 0)
+    b.here = b:CreateTexture(nil, "ARTWORK")
+    b.here:SetTexture(S.WHITE); b.here:SetVertexColor(C.green[1], C.green[2], C.green[3], 1)
+    b.here:SetSize(4, 4)
+    b.here:SetPoint("RIGHT", b.count, "LEFT", -6, 0)
+    b.text = S.Text(b, 11, C.sub)
+    b.text:SetPoint("LEFT", b.glyph, "RIGHT", 8, 0)
+    b.text:SetPoint("RIGHT", b.here, "LEFT", -4, 0)
+    b:SetScript("OnEnter", function(self) if not self.sel:IsShown() then self.hl:Show() end end)
+    b:SetScript("OnLeave", function(self) self.hl:Hide() end)
+    b:SetScript("OnClick", function(self) guide.key, guide.offset = self.key, 0; refreshGuide() end)
+    b:Hide()
+    ui.guideGroups[i] = b
+  end
+
+  -- right: the items in the picked group
+  local x = GUIDE_LIST_W + GUIDE_GAP
+  ui.guideGlyph = S.Glyph(page, 16)
+  ui.guideGlyph:SetPoint("TOPLEFT", x, top - 4)
+  ui.guideTitle = S.Text(page, 13, C.text)
+  ui.guideTitle:SetPoint("LEFT", ui.guideGlyph, "RIGHT", 8, 0)
+  ui.guideCount = S.Text(page, 11, C.sub)
+  ui.guideCount:SetPoint("LEFT", ui.guideTitle, "RIGHT", 8, 0)
+  ui.guideNote = S.Text(page, 11, C.sub)
+  ui.guideNote:SetPoint("TOPLEFT", x, top - 24)
+  ui.guideNote:SetWidth(GUIDE_ITEMS_W)
+  ui.guideNote:SetWordWrap(true)
+
+  local list = CreateFrame("Frame", nil, page)
+  list:SetPoint("TOPLEFT", x, top - 28)
+  list:SetSize(GUIDE_ITEMS_W, PAGE_H + top + 28)
+  list:EnableMouseWheel(true)
+  list:SetScript("OnMouseWheel", function(_, delta)
+    guide.offset = guide.offset - (delta or 0)
+    refreshGuide()
+  end)
+  ui.guideList = list
+
+  ui.guideRows = {}
+  for i = 1, GUIDE_ITEM_ROWS do
+    local r = CreateFrame("Frame", nil, list)
+    r:SetSize(GUIDE_ITEMS_W - 6, GUIDE_ROW_H)
+    r.bg = S.Fill(r, 1, 1, 1, 0.03, "BACKGROUND")
+    r.icon = r:CreateTexture(nil, "ARTWORK")
+    r.icon:SetSize(36, 36)
+    r.icon:SetPoint("LEFT", 4, 0)
+    r.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    r.own = S.Text(r, 11, C.green)
+    r.own:SetPoint("TOPRIGHT", -6, -5)
+    r.name = S.Text(r, 12, C.text)
+    r.name:SetPoint("TOPLEFT", 48, -4)
+    r.name:SetPoint("RIGHT", r.own, "LEFT", -8, 0)
+    r.bonus = S.Text(r, 11, C.sub)
+    r.bonus:SetPoint("TOPLEFT", 48, -18)
+    r.bonus:SetPoint("RIGHT", -6, 0)
+    r.src = S.Text(r, 11, C.sub)
+    r.src:SetPoint("TOPLEFT", 48, -31)
+    r.src:SetPoint("RIGHT", -6, 0)
+    r:EnableMouse(true)
+    r:EnableMouseWheel(true)
+    r:SetScript("OnMouseWheel", function(_, delta) guide.offset = guide.offset - (delta or 0); refreshGuide() end)
+    r:SetScript("OnEnter", function(self) self.bg:SetVertexColor(1, 1, 1, 0.07); guideTooltip(self) end)
+    r:SetScript("OnLeave", function(self) self.bg:SetVertexColor(1, 1, 1, 0.03); if GameTooltip then GameTooltip:Hide() end end)
+    r:Hide()
+    ui.guideRows[i] = r
+  end
+  -- scroll position: a 2px bar on the right edge of the list
+  ui.guideThumb = list:CreateTexture(nil, "ARTWORK")
+  ui.guideThumb:SetTexture(S.WHITE)
+  ui.guideThumb:SetVertexColor(1, 1, 1, 0.18)
+  ui.guideThumb:SetWidth(2)
+  ui.guideEmpty = S.Text(list, 12, C.sub)
+  ui.guideEmpty:SetPoint("TOPLEFT", 4, -8)
+end
+
+refreshGuide = function()
+  if not ui.guideRows then return end
+  local kind = guide.kind
+  ui.guideKind:Select(kind == "B" and 1 or 2)
+  local keys = guideKeys(kind)
+  local here = kind == "B" and S.CurrentBiome() or nil
+  if not guide.key or not guideData()[kind][guide.key] then
+    guide.key = (here and guideData().B[here] and here) or keys[1]
+  end
+  for i, b in ipairs(ui.guideGroups) do
+    local key = keys[i]
+    b.key = key
+    if key then
+      local n = #guideFiltered(kind, key)
+      if kind == "B" then S.SetGlyph(b.glyph, key, true) else S.SetGlyph(b.glyph, key, false, C.beige) end
+      b.text:SetText(kind == "B" and (SHORT[key] or S.BiomeLabel(key)) or (MOB_NAME[key] or key))
+      b.count:SetText(n)
+      local on = key == guide.key
+      b.sel:SetShown(on)
+      local c = on and C.text or C.sub
+      b.text:SetTextColor(c[1], c[2], c[3])
+      b.here:SetShown(key == here)
+      b:SetAlpha((guide.query ~= "" and n == 0) and 0.4 or 1)
+      b:Show()
+    else
+      b:Hide()
+    end
+  end
+
+  local key = guide.key
+  local rows = key and guideFiltered(kind, key) or {}
+  local all = key and #(guideData()[kind][key] or {}) or 0
+  if kind == "B" then S.SetGlyph(ui.guideGlyph, key, true) else S.SetGlyph(ui.guideGlyph, key, false, C.beige) end
+  ui.guideTitle:SetText(key and groupLabel(kind, key) or "")
+  ui.guideCount:SetText(guide.query ~= "" and string.format("%d of %d items", #rows, all) or string.format("%d items", all))
+  local note = kind == "M" and "Open world only. In dungeons and raids SG only uses biome bonuses."
+    or (key and key == here and "You're here now.") or ""
+  ui.guideNote:SetText(note)
+
+  -- the list moves down under the note when there is one
+  local top = -24 - 12
+  local listTop = top - 28 - (note ~= "" and (kind == "M" and 32 or 16) or 0)
+  ui.guideList:ClearAllPoints()
+  ui.guideList:SetPoint("TOPLEFT", GUIDE_LIST_W + GUIDE_GAP, listTop)
+  local listH = PAGE_H + listTop
+  ui.guideList:SetHeight(listH)
+  local visible = math.min(GUIDE_ITEM_ROWS, math.floor((listH + GUIDE_ROW_GAP) / (GUIDE_ROW_H + GUIDE_ROW_GAP)))
+  local maxOff = math.max(0, #rows - visible)
+  guide.offset = math.max(0, math.min(guide.offset, maxOff))
+
+  local owned = ownedMap()
+  for i, r in ipairs(ui.guideRows) do
+    local e = i <= visible and rows[guide.offset + i]
+    r.entry = e or nil
+    if e then
+      r:ClearAllPoints()
+      r:SetPoint("TOPLEFT", 0, -(i - 1) * (GUIDE_ROW_H + GUIDE_ROW_GAP))
+      r.icon:SetTexture(iconOf(e.id))
+      r.name:SetText(e.d.n or ("item " .. e.id))
+      r.name:SetTextColor(S.QualityColor(e.d.q))
+      r.own:SetText(owned[e.id] or "")
+      local bonus = guideBonus(e)
+      r.bonus:SetText(bonus .. " · " .. (SLOT_NAME[e.d.slot or ""] or e.d.slot or ""))
+      local srcs = SG.Sources and SG.Sources[e.id]
+      local more = srcs and #srcs > 1 and (" |cff5e5a56+" .. (#srcs - 1) .. "|r") or ""
+      r.src:SetText(sourceText(srcs and srcs[1], true) .. more)
+      r:Show()
+    else
+      r:Hide()
+    end
+  end
+  ui.guideEmpty:SetText(#rows == 0 and (guide.query ~= "" and ("Nothing here matches \"" .. guide.query .. "\".") or "Nothing here.") or "")
+  -- scroll thumb
+  if #rows > visible and visible > 0 then
+    local h = math.max(16, listH * visible / #rows)
+    ui.guideThumb:SetHeight(h)
+    ui.guideThumb:ClearAllPoints()
+    ui.guideThumb:SetPoint("TOPRIGHT", 0, -(listH - h) * guide.offset / maxOff)
+    ui.guideThumb:Show()
+  else
+    ui.guideThumb:Hide()
+  end
+end
+ui.refreshGuide = function() refreshGuide() end
 
 ------------------------------------------------------------------ page: Ignored items
 local function buildIgnored(page)
@@ -297,6 +666,7 @@ local PAGES = {
   { key = "now", label = "Right now", build = buildNow, refresh = refreshNow },
   { key = "alerts", label = "Alerts", build = buildAlerts },
   { key = "display", label = "Display", build = buildDisplay },
+  { key = "guide", label = "Gear guide", build = buildGuide },
   { key = "ignored", label = "Ignored items", build = buildIgnored },
 }
 
@@ -421,6 +791,10 @@ function SG:RefreshOptions()
       seg.desc:SetText(pairDesc(group))
     end
     ui.sound:SetChecked(SG.db.sound)
+    ui.putBack:SetChecked(SG.db.putBack ~= false)
+    local ni = 1
+    for i, k in ipairs(NOTES) do if SG.db.notes == k then ni = i end end
+    ui.notes:Select(ni)
   elseif ui.page == "display" then
     ui.label:SetChecked(SG.db.showLabel)
     ui.badges:SetChecked(SG.db.bagBadges)
@@ -428,6 +802,8 @@ function SG:RefreshOptions()
     ui.unlock:SetLabel(SG:Unlocked() and "Lock" or "Unlock")
     ui.moveDesc:SetText(SG.Mover.EUI() and "Opens EllesmereUI's Unlock Mode, under Situational Gear."
       or "Grid, snapping and coordinates. Esc or Done to finish.")
+  elseif ui.page == "guide" then
+    refreshGuide()
   elseif ui.page == "ignored" then
     local list = {}
     for id, name in pairs(SG.char.ignore or {}) do list[#list + 1] = { id = id, name = type(name) == "string" and name or tostring(id) } end

@@ -31,13 +31,21 @@ local function reasonOf(rec, sit)
   for _, k in ipairs(S.ItemBiomes(d)) do
     if sit and sit.conds and sit.conds[k] then return S.BiomeLabel(k) end
   end
+  local function typeName(id)
+    local t = SG.CreatureTypes[id] or "Boss"
+    return t:sub(1, 1):upper() .. t:sub(2):lower()
+  end
   for _, m in ipairs(d and d.mob or {}) do
     for _, id in ipairs(m.c or {}) do
-      if sit and sit.types and sit.types[id] then
-        local t = SG.CreatureTypes[id] or "Boss"
-        return t:sub(1, 1):upper() .. t:sub(2):lower()
-      end
+      if sit and sit.types and sit.types[id] then return typeName(id) end
     end
+  end
+  -- effects without a number (procs, "doubled against Dragonkin", city-only bonuses) are listed in conds / mobs
+  for _, k in ipairs(d and d.conds or {}) do
+    if sit and sit.conds and sit.conds[k] then return S.BiomeLabel(k) end
+  end
+  for _, id in ipairs(d and d.mobs or {}) do
+    if sit and sit.types and sit.types[id] then return typeName(id) end
   end
   return "Bonus"
 end
@@ -72,10 +80,29 @@ local function build()
   local down = f.flashAnim:CreateAnimation("Alpha")
   down:SetFromAlpha(1); down:SetToAlpha(0); down:SetDuration(0.63); down:SetOrder(2); down:SetSmoothing("IN_OUT")
 
+  -- notes: what happened, in the icon's corner (tick, back arrow, cross) or "+1" for several items
+  f.mark = CreateFrame("Frame", nil, f)
+  f.mark:SetSize(16, 16)
+  f.mark:SetPoint("BOTTOMRIGHT", f.icon, "BOTTOMRIGHT", 0, 0)
+  f.mark:SetFrameLevel((f.flash:GetFrameLevel() or 1) + 1)
+  S.Fill(f.mark, 0, 0, 0, 0.85)
+  f.mark.glyph = S.Glyph(f.mark, 10, "OVERLAY")
+  f.mark.glyph:SetPoint("CENTER")
+  f.mark.more = S.Text(f.mark, 11, C.text, true, "OVERLAY")
+  f.mark.more:SetPoint("CENTER")
+  f.mark:Hide()
+
   f.panel = CreateFrame("Frame", nil, f)
   f.panel:SetPoint("TOPLEFT", f.icon, "TOPRIGHT", 2, 0)
   f.panel:SetPoint("BOTTOMRIGHT")
   S.Fill(f.panel, 8 / 255, 6 / 255, 5 / 255, 0.88)
+  -- notes leave on their own: this line along the bottom shows the time left (hover pauses it)
+  f.timer = f.panel:CreateTexture(nil, "OVERLAY")
+  f.timer:SetTexture(S.WHITE)
+  f.timer:SetVertexColor(C.bronze[1], C.bronze[2], C.bronze[3], 0.55)
+  f.timer:SetPoint("BOTTOMLEFT")
+  f.timer:SetHeight(1)
+  f.timer:Hide()
 
   -- Equip (text button on the right)
   f.swap = CreateFrame("Button", nil, f.panel)
@@ -92,6 +119,7 @@ local function build()
   f.swap:SetScript("OnLeave", function(self) self.hl:Hide() end)
   f.swap:SetScript("OnClick", function()
     if f.done or f.sample then return end
+    if f.note then SG:UndoNote(); return end
     if f.test then SG:PopupResult({ "test" }); return end   -- test alert: show the result, equip nothing
     if IsShiftKeyDown and IsShiftKeyDown() and f.first then SG:Ignore(tostring(f.first.item.id), true); return end
     SG:AcceptPrompt()
@@ -107,7 +135,7 @@ local function build()
   f.later:SetAlpha(0)
   f.later:SetScript("OnClick", function()
     if f.sample then return end
-    if f.test then SG:HidePopup(true) else SG:DismissPrompt() end
+    if f.test or f.note then SG:HidePopup(true) else SG:DismissPrompt() end
   end)
   f.later:SetScript("OnEnter", function(self) self:SetAlpha(1); S.SetGlyph(self.glyph, "CLOSE", false, C.text) end)
   f.later:SetScript("OnLeave", function(self) S.SetGlyph(self.glyph, "CLOSE", false, C.dim); if not f:IsMouseOver() then self:SetAlpha(0) end end)
@@ -129,7 +157,7 @@ local function build()
     if self.first and not self.sample and GameTooltip then
       GameTooltip:SetOwner(self, "ANCHOR_BOTTOM", 0, -4)
       if self.first.item.link then GameTooltip:SetHyperlink(self.first.item.link) else GameTooltip:SetItemByID(self.first.item.id) end
-      GameTooltip:AddLine("Right-click: not now.  Shift-click: never suggest this item.", C.dim[1], C.dim[2], C.dim[3], true)
+      GameTooltip:AddLine(self.note and "Right-click: close." or "Right-click: not now.  Shift-click: never suggest this item.", C.dim[1], C.dim[2], C.dim[3], true)
       GameTooltip:Show()
     end
   end)
@@ -139,7 +167,7 @@ local function build()
   end)
   f:SetScript("OnClick", function(self, button)
     if self.sample then return end
-    if self.test then if button == "RightButton" then SG:HidePopup(true) end return end
+    if self.test or self.note then if button == "RightButton" then SG:HidePopup(true) end return end
     if button == "RightButton" then SG:DismissPrompt()
     elseif IsShiftKeyDown and IsShiftKeyDown() and self.first then SG:Ignore(tostring(self.first.item.id), true) end
   end)
@@ -178,8 +206,13 @@ local motion = { }
 local driver = CreateFrame("Frame", "SituationalGearAlertMotion")
 driver:Hide()
 
+-- Moves in whole screen pixels only. Textures can sit between pixels but text snaps to them, so during the
+-- long soft settle (the last moments move less than a pixel) the text used to drop its last pixel on its own,
+-- after the panel had already stopped. Whole-pixel steps keep panel and text moving together.
 local function place(dy)
   local b = motion.base
+  local px = SG.Style.FromPixels(1)
+  if px and px > 0 then dy = math.floor(dy / px + 0.5) * px end
   f:ClearAllPoints()
   f:SetPoint(b[1], b[2], b[3], b[4], b[5] + dy)
 end
@@ -248,6 +281,7 @@ function SG:ShowPopup(recs)
   local wasShown = f:IsShown() and not f.sample and not f.leaving
   if f.sample then stopMotion(); f:Hide() end
   f.sample, f.done, f.first, f.test = nil, nil, first, recs.test
+  SG._clearNote()
 
   f.icon:SetTexture(iconOf(first.item.id))
   f.name:SetText(itemName(first.item))
@@ -288,8 +322,9 @@ end
 -- force: close it even while it shows "Equipped" or a test. instant: no motion (entering combat)
 function SG:HidePopup(force, instant)
   if not f or f.sample then return end
-  if (f.done or f.test) and not force then return end   -- "Equipped" and test alerts close themselves
+  if (f.done or f.test or f.note) and not force then return end   -- "Equipped", tests and notes close themselves
   f.done, f.test = nil, nil
+  SG._clearNote()
   leave(instant)
 end
 
@@ -300,6 +335,120 @@ function SG:ResetPopupPosition()
   if not f then build() end
   S.ResetPos(f)
 end
+
+------------------------------------------------------------------ notes: what an automatic swap did
+-- After Swap mode changes gear (or puts your usual item back, or can't), the alert frame shows a short note
+-- in the same spot: what went on, what came off, and Undo. It leaves on its own after NOTE_TIME seconds.
+-- note = { kind = "swap" | "back" | "fail", items = { item, ... }, removed = { item, ... },
+--          label = "Haunted", reason = "bags full", undo = function() ... end (optional) }
+local NOTE_TIME = 6
+local noteDriver = CreateFrame("Frame", "SituationalGearNoteTimer")
+noteDriver:Hide()
+noteDriver:SetScript("OnUpdate", function(_, elapsed)
+  if not f or not f.note or f.done then noteDriver:Hide(); return end
+  if not f:IsMouseOver() then f.noteLeft = f.noteLeft - (elapsed or 0) end   -- hovering pauses it
+  local w = f.panel:GetWidth() or 0
+  f.timer:SetWidth(math.max(0.01, w * math.max(0, f.noteLeft) / NOTE_TIME))
+  if f.noteLeft <= 0 then
+    noteDriver:Hide()
+    f.note = nil
+    SG._clearNote()
+    leave()
+  end
+end)
+
+function SG._clearNote()
+  if not f then return end
+  f.note = nil
+  noteDriver:Hide()
+  f.mark:Hide(); f.mark.more:SetText(""); f.mark.glyph:Hide()
+  f.timer:Hide()
+  f.icon:SetDesaturated(false); f.icon:SetVertexColor(1, 1, 1)
+end
+
+local function names(list)
+  local out = {}
+  for _, it in ipairs(list or {}) do out[#out + 1] = itemName(it) end
+  return table.concat(out, ", ")
+end
+
+local MARK = { swap = { "CHECK", "green" }, back = { "UNDO", "text" }, fail = { "CROSS", "red" } }
+
+function SG:ShowNote(note)
+  if not note or not note.items or not note.items[1] then return end
+  local mode = SG.db.notes or "all"
+  if mode == "off" or (mode == "problems" and note.kind ~= "fail") then return false end
+  if not f then build() end
+  if f.sample then return end
+  if f.leaving then stopMotion(); f.leaving = nil; f:Hide() end
+  local wasShown = f:IsShown()
+  f.done, f.first = nil, { item = note.items[1] }
+  SG._clearNote()
+  f.note, f.test = note, note.test
+
+  local first, n = note.items[1], #note.items
+  f.icon:SetTexture(iconOf(first.id))
+  local label = note.label
+  if note.kind == "fail" then
+    f.name:SetText(itemName(first)); f.name:SetTextColor(S.QualityColor(qualityOf(first)))
+    f.sub:SetText("Not swapped, |cffd9746a" .. (note.reason or "the game refused it") .. "|r")
+    f.subTail:SetText(note.retry or "")
+    f.icon:SetDesaturated(true); f.icon:SetVertexColor(0.6, 0.6, 0.6)
+  elseif n > 1 then
+    f.name:SetText(string.format(note.kind == "back" and "Put back %d items" or "Swapped in %d items", n))
+    f.name:SetTextColor(C.text[1], C.text[2], C.text[3])
+    if note.kind == "back" then f.sub:SetText(label and ("Left " .. label) or "Bonus over")
+    else f.sub:SetText("For " .. (label or "this bonus")) end
+    f.subTail:SetText(names(note.items))
+  else
+    f.name:SetText(itemName(first)); f.name:SetTextColor(S.QualityColor(qualityOf(first)))
+    if note.kind == "back" then f.sub:SetText(label and ("Put back, left " .. label) or "Put back, bonus over")
+    else f.sub:SetText("Swapped in for " .. (label or "this bonus")) end
+    local off = names(note.removed)
+    f.subTail:SetText(off ~= "" and ("Took off " .. off) or "")
+  end
+
+  if n > 1 and note.kind ~= "fail" then
+    f.mark.more:SetText("+" .. (n - 1))
+  else
+    local m = MARK[note.kind] or MARK.swap
+    S.SetGlyph(f.mark.glyph, m[1], false, C[m[2]])
+  end
+  f.mark:Show()
+
+  f.swap.text:SetText(note.undo and "Undo" or "")
+  f.swap.text:SetTextColor(C.beige[1], C.beige[2], C.beige[3])
+  f.swap:SetWidth(note.undo and math.floor((f.swap.text:GetStringWidth() or 28) + 16 + 0.5) or 8)
+
+  f.noteLeft = NOTE_TIME
+  f.timer:SetWidth(f.panel:GetWidth() or 250)
+  f.timer:Show()
+  noteDriver:Show()
+  if not wasShown then appear() end
+  return true
+end
+
+-- Undo on a note: put things back the way they were, then a moment of green "Undone"
+function SG:UndoNote()
+  local note = f and f.note
+  if not note or not note.undo or f.done then return end
+  local function result(ok)
+    if not f or f.note ~= note then return end
+    noteDriver:Hide(); f.timer:Hide()
+    f.done = true
+    f.swap.text:SetText(ok and "Undone" or "Can't undo")
+    local c = ok and C.green or C.red
+    f.swap.text:SetTextColor(c[1], c[2], c[3])
+    f.swap:SetWidth(math.floor((f.swap.text:GetStringWidth() or 48) + 16 + 0.5))
+    f.swap.hl:Hide()
+    if f.swapFade then f.swapFade:Stop(); f.swapFade:Play() end
+    C_Timer.After(1.6, function() if f.note == note then f.done = nil; SG._clearNote(); leave() end end)
+  end
+  if note.test then result(true); return end
+  note.undo(result)
+end
+
+function SG:NoteShown() return f and f.note and f:IsShown() and not f.leaving and true or false end
 
 ------------------------------------------------------------------ test alerts
 -- Shows what the alert looks like with real item data, one biome after another (yours first).
@@ -349,6 +498,49 @@ function SG:TestAlert()
   if #list == 0 then return end
   SG:ShowPopup({ list = list, situation = { conds = { [key] = true }, types = {} }, test = true })
   return key, list[1].item.id
+end
+
+-- One of each note in turn (swap, two at once, put back, failed), with real items. Nothing is equipped.
+local noteN = 0
+local NOTE_KINDS = { "swap", "two", "back", "fail" }
+function SG:TestNote()
+  local key = S.CurrentBiome()
+  if not key or #itemsFor(key) == 0 then
+    for _, k in ipairs(S.BIOME_ORDER) do if #itemsFor(k) > 1 then key = k; break end end
+  end
+  local ids = itemsFor(key or "")
+  if #ids == 0 then return end
+  noteN = noteN + 1
+  local kind = NOTE_KINDS[(noteN - 1) % #NOTE_KINDS + 1]
+  if kind == "two" and #ids < 2 then          -- needs two items from one biome
+    for _, k in ipairs(S.BIOME_ORDER) do if #itemsFor(k) > 1 then key, ids = k, itemsFor(k); break end end
+  end
+  local function item(id) local d = SG.Items[id] or {}; return { id = id, name = d.n, data = d } end
+  -- what you'd normally wear there: whatever is in that slot now
+  local function usual(id)
+    local d = SG.Items[id] or {}
+    local slot = ({ TRINKET = 13, FINGER = 11, NECK = 2, HEAD = 1, SHOULDER = 3, BACK = 15, CHEST = 5, WRIST = 9,
+                    HANDS = 10, WAIST = 6, LEGS = 7, FEET = 8, WEAPON = 16, RANGED = 18 })[d.slot or ""]
+    local cur = slot and SG.Safe(GetInventoryItemID("player", slot))
+    if cur and cur ~= id then return { id = cur, link = SG.Safe(GetInventoryItemLink("player", slot)) } end
+    return { id = 0, name = "your usual item" }
+  end
+  local note = { kind = kind, label = S.BiomeLabel(key), test = true, undo = function() end }
+  if kind == "swap" then note.items, note.removed = { item(ids[1]) }, { usual(ids[1]) }
+  elseif kind == "two" then
+    note.kind = "swap"
+    note.items = { item(ids[1]), ids[2] and item(ids[2]) or nil }
+    note.removed = { usual(ids[1]) }
+  elseif kind == "back" then note.items, note.removed = { usual(ids[1]) }, { item(ids[1]) }
+  else
+    note.items, note.undo = { item(ids[1]) }, nil
+    note.reason, note.retry = "combat started", "Tries again after combat"
+  end
+  local mode = SG.db.notes
+  SG.db.notes = "all"          -- a test always shows, whatever the setting
+  SG:ShowNote(note)
+  SG.db.notes = mode
+  return kind
 end
 
 -- built at load (hidden), so "Move frames" can show it before the first real alert

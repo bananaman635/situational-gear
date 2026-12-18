@@ -5,7 +5,7 @@ SG.version = C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadat
 if not SG.version or SG.version:find("@", 1, true) then SG.version = "dev" end
 
 local DEFAULTS = {
-  debug = false,      -- print context changes to chat
+  debug = false,      -- print context changes to chat (this session only, /sg debug)
   enemyTags = {},     -- [npcID] = enemy group key (e.g. "TROLL"), set with /sg tag
   sound = false,      -- play a sound when the popup appears
   popupOff = false,   -- true: never show the popup (auto-swap still works if it's on)
@@ -13,6 +13,8 @@ local DEFAULTS = {
   bagBadges = true,   -- biome icons on items in your bags
   tooltipLine = true, -- biome line in item tooltips
   pos = {},           -- [frame key] = { point, relPoint, x, y } for frames you dragged
+  notes = "all",      -- notes after Swap mode changes gear: "all", "problems" (only failed swaps) or "off"
+  putBack = true,     -- when a bonus ends, put back the item SG took off
 }
 
 function SG:Print(fmt, ...)
@@ -74,6 +76,7 @@ SG:On("ADDON_LOADED", function(_, name)
   SituationalGearDB = SituationalGearDB or {}
   SituationalGearCharDB = SituationalGearCharDB or {}
   applyDefaults(SituationalGearDB, DEFAULTS)
+  SituationalGearDB.debug = false   -- debug lines are for one session only: /sg debug turns them on until you log out
   SG.db = SituationalGearDB
   SG.char = SituationalGearCharDB
   SG:Fire("LOADED")

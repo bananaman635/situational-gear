@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.0
+- **Swap notes:** in Swap mode, after SG changes gear a short note appears where the alert sits: the item, "Swapped in for Haunted" and what came off, with **Undo**. Several items at once read "Swapped in 2 items". When a bonus ends and your usual item goes back on, the note says so. When a swap can't happen (the pull started, bags full, the game refused it) it says why. Notes leave on their own after 6 seconds; hovering pauses them. Undo works out of combat and SG won't swap the same thing straight back in.
+- **Gear guide** in the settings window: every item with a biome or creature-type bonus, by biome or creature type, with its bonus and where it comes from (boss and zone, quest, vendor, reputation, crafting). Search by item, boss or zone. Items you have show "Equipped" or "In bags". Hover an item for all its sources.
+- **Alerts page:** new "Put my usual gear back" switch and "Notes after swaps" (All / Problems / Off). Test alert and Test note buttons sit beside the page title. `/sg test note` shows a test note.
+- **Smoother drop-in:** the alert and notes now move in whole screen pixels, so the text no longer drops one last pixel on its own after the alert has stopped.
+- **Quiet chat:** debug mode (`/sg debug`) now lasts one session only, so its lines (context, recommendation, inventory, data build) don't keep printing at every login after you've used it once.
+- **Data for build 1.60.1.71542:** regenerated from the new game build. Nothing SG uses changed (same biomes, areas and items).
+- The alert now names the creature type or biome for bonuses that aren't a plain stat (for example the Draconic Infused Emblem's proc against Dragonkin), instead of just "Bonus".
+
 ## 1.0.0
 - First release for the guild, installed and updated through WowUp. Same as 1.0.0-rc6 below.
 

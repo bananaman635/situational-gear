@@ -360,7 +360,7 @@ function SG:Recommend()
   -- that slot now -> offer your usual item back
   for _, orig in ipairs(bag) do
     local slot = orig.original
-    if slot and not best[slot] then
+    if slot and not best[slot] and SG.db.putBack ~= false then
       local cur = equippedRecord(slot)
       if cur and act(cur) == 0 then
         local curName = cur.link and cur.link:match("%[(.-)%]")

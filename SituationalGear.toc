@@ -13,6 +13,7 @@ Data\Biomes.lua
 Data\Areas.lua
 Data\CreatureTypes.lua
 Data\Items.lua
+Data\Sources.lua
 Context.lua
 Inventory.lua
 Scoring.lua

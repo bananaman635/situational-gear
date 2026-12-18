@@ -13,7 +13,7 @@ local function hex(h) return tonumber(h:sub(1, 2), 16) / 255, tonumber(h:sub(3, 
 S.hex = hex
 S.C = {
   text = { hex("e8e4de") }, sub = { hex("8a8580") }, dim = { hex("5e5a56") }, beige = { hex("b8a68c") },
-  bronze = { hex("dca77f") }, green = { hex("9bd27f") }, name = { hex("d8d4cf") },
+  bronze = { hex("dca77f") }, green = { hex("9bd27f") }, name = { hex("d8d4cf") }, red = { hex("d9746a") },
 }
 S.BIOME = {
   CAVERN = { hex("e39a5a") }, SWAMP = { hex("93bf6a") }, SNOWY = { hex("9fd3f0") }, HAUNTED = { hex("b89be6") },
@@ -80,6 +80,8 @@ function S.Text(parent, size, color, hud, layer)
   fs:SetTextColor(c[1], c[2], c[3], c[4] or 1)
   return fs
 end
+
+function S.FontPath() return font.path end   -- for edit boxes (they aren't tracked like font strings)
 
 function S.RefreshFonts()
   readUIFont()

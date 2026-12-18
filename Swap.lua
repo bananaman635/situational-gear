@@ -52,11 +52,18 @@ end
 local VERIFY_DELAY = 0.5   -- the game moves the item a moment after the call
 
 -- Equips every swap in recs, then checks a moment later that each one actually went on
--- (the game doesn't say when it refuses). done(okCount, failedNames) is called after the check.
--- Returns how many it tried (0 in combat or when nothing could be tried).
-function SG:ApplyRecommendation(recs, done)
-  if InCombatLockdown() then SG:Print("can't change gear in combat - try again after the fight"); return 0 end
-  if CursorHasItem and Safe(CursorHasItem()) then SG:Print("put down the item on your cursor first, then try again"); return 0 end
+-- (the game doesn't say when it refuses). done(okNames, failedNames, okRecs, failedRecs) is called after the check.
+-- Returns how many it tried (0 in combat or when nothing could be tried). What it skipped, and why, is in
+-- SG.swap.skipped = { { rec = r, reason = "bags full" } }. quiet: no chat lines (Swap mode shows a note instead).
+function SG:ApplyRecommendation(recs, done, quiet)
+  local say = quiet and function() end or function(...) SG:Print(...) end
+  SG.swap.skipped = {}
+  local function skipAll(reason)
+    for _, r in ipairs(recs or {}) do SG.swap.skipped[#SG.swap.skipped + 1] = { rec = r, reason = reason } end
+    return 0
+  end
+  if InCombatLockdown() then say("can't change gear in combat - try again after the fight"); return skipAll("combat started") end
+  if CursorHasItem and Safe(CursorHasItem()) then say("put down the item on your cursor first, then try again"); return skipAll("item on your cursor") end
   local fn = equipFn()
   if not fn then return 0 end
   local free, tried = freeBagSlots(), {}
@@ -65,7 +72,8 @@ function SG:ApplyRecommendation(recs, done)
     -- a two-hander pushes your off hand into your bags, which needs a free slot
     local needsRoom = r.slot == 16 and r.item.equipLoc == "INVTYPE_2HWEAPON" and Safe(GetInventoryItemID("player", 17)) ~= nil
     if needsRoom and free < 1 then
-      SG:Print("can't equip %s: your off hand needs a free bag slot and your bags are full", r.item.link or "?")
+      say("can't equip %s: your off hand needs a free bag slot and your bags are full", r.item.link or "?")
+      SG.swap.skipped[#SG.swap.skipped + 1] = { rec = r, reason = "bags full" }
     else
       if needsRoom then free = free - 1 end
       if r.replaces and not swappedOut()[r.slot] then
@@ -78,23 +86,81 @@ function SG:ApplyRecommendation(recs, done)
   end
   if #tried > 0 then
     C_Timer.After(VERIFY_DELAY, function()
-      local ok, failed = {}, {}
+      local ok, failed, okRecs, failedRecs = {}, {}, {}, {}
       for _, r in ipairs(tried) do
         local name = r.item.link or tostring(r.item.id)
-        if Safe(GetInventoryItemID("player", r.slot)) == r.item.id then ok[#ok + 1] = name else failed[#failed + 1] = name end
+        if Safe(GetInventoryItemID("player", r.slot)) == r.item.id then
+          ok[#ok + 1] = name; okRecs[#okRecs + 1] = r
+        else
+          failed[#failed + 1] = name; failedRecs[#failedRecs + 1] = r
+        end
       end
       if #failed > 0 then
         SG.SwapBackCandidates()   -- forgets "what SG took off" for slots where the original is still on
-        SG:Print("couldn't equip %s - the game refused it (moved, sold, or not equippable right now?)", table.concat(failed, ", "))
+        say("couldn't equip %s - the game refused it (moved, sold, or not equippable right now?)", table.concat(failed, ", "))
       end
-      if done then done(ok, failed) end
+      if done then done(ok, failed, okRecs, failedRecs) end
     end)
   end
   return #tried
 end
 
 ------------------------------------------------------------------ when to prompt
-SG.swap = { dismissed = {}, token = 0, current = nil }
+SG.swap = { dismissed = {}, token = 0, current = nil, skipped = {} }
+
+------------------------------------------------------------------ notes after Swap mode acts (shown by UI.lua)
+local function biomeOf(id)
+  local d = SG.Items[id]
+  local k = d and SG.Style.ItemBiomes(d)[1]
+  return k and SG.Style.BiomeLabel(k)
+end
+
+-- the reverse of what was done: each slot gets back what was in it. nil when a slot was empty before
+-- (taking an item off into your bags isn't something SG does), so that note has no Undo.
+local function reverse(recs)
+  local out = {}
+  for _, r in ipairs(recs) do
+    if not r.replaces then return nil end
+    out[#out + 1] = { slot = r.slot, item = { id = r.replaces, link = r.replacesLink, data = SG.Items[r.replaces] },
+                      replaces = r.item.id, replacesLink = r.item.link }
+  end
+  return out
+end
+
+local function undoFor(recs, key)
+  local back = reverse(recs)
+  if not back then return nil end
+  return function(result)
+    if InCombatLockdown() then result(false); return end
+    SG.swap.dismissed[key] = true            -- don't swap it right back in
+    local tried = SG:ApplyRecommendation(back, function(ok) result(#ok == #back) end, true)
+    if tried == 0 then result(false) end
+  end
+end
+
+function SG:NoteSwapped(okRecs, sit, key)
+  local swaps, backs = {}, {}
+  for _, r in ipairs(okRecs) do if r.item.original then backs[#backs + 1] = r else swaps[#swaps + 1] = r end end
+  local list = #swaps > 0 and swaps or backs
+  local note = { kind = #swaps > 0 and "swap" or "back", items = {}, removed = {}, undo = undoFor(okRecs, key) }
+  for _, r in ipairs(list) do
+    note.items[#note.items + 1] = r.item
+    if r.replaces then note.removed[#note.removed + 1] = { id = r.replaces, link = r.replacesLink } end
+  end
+  if note.kind == "swap" then
+    note.label = SG._alertReason(list[1], sit)
+  else
+    note.label = biomeOf(list[1].replaces)   -- the biome you left (where the item that came off was boosted); nil: "bonus over"
+  end
+  return SG:ShowNote(note)
+end
+
+function SG:NoteFailed(recs, reason, retry)
+  if not recs or not recs[1] then return end
+  local note = { kind = "fail", items = {}, reason = reason, retry = retry }
+  for _, r in ipairs(recs) do note.items[#note.items + 1] = r.item end
+  return SG:ShowNote(note)
+end
 
 function SG.RecsKey(recs, sit)
   local parts = {}
@@ -104,6 +170,7 @@ end
 
 -- Decide what the popup should show right now. Called after the debounce, and after combat.
 function SG:CheckPrompt()
+  SG.swap.waiting = nil
   if InCombatLockdown() then SG:HidePopup(true, true); return end
   local recs = SG.recs
   if not recs or #recs.list == 0 then SG.swap.current = nil; SG:HidePopup(); return end
@@ -112,11 +179,25 @@ function SG:CheckPrompt()
   SG.swap.current = { recs = recs, key = key }
   if SG.char.autoSwap then
     SG:HidePopup()
-    local tried = SG:ApplyRecommendation(recs.list, function(ok, failed)
-      if #ok > 0 then SG:Print("swapped in %s", table.concat(ok, ", ")) end
-      if #failed > 0 then SG.swap.dismissed[key] = true end   -- don't retry the same failing swap over and over
-    end)
-    if tried == 0 then SG.swap.dismissed[key] = true end
+    local quiet = (SG.db.notes or "all") ~= "off"
+    local tried = SG:ApplyRecommendation(recs.list, function(ok, failed, okRecs, failedRecs)
+      if #ok > 0 and not SG:NoteSwapped(okRecs, recs.situation, key) and not quiet then
+        SG:Print("swapped in %s", table.concat(ok, ", "))
+      end
+      if #failed > 0 then
+        SG.swap.dismissed[key] = true    -- don't retry the same failing swap over and over
+        if #ok == 0 then SG:NoteFailed(failedRecs, "the game refused it", "Moved, sold or can't be worn now?") end
+      end
+    end, quiet)
+    if tried == 0 then
+      SG.swap.dismissed[key] = true
+      local skipped = SG.swap.skipped or {}
+      if skipped[1] then
+        local recsOut = {}
+        for _, s in ipairs(skipped) do recsOut[#recsOut + 1] = s.rec end
+        SG:NoteFailed(recsOut, skipped[1].reason, skipped[1].reason == "bags full" and "Free a bag slot for your off hand" or nil)
+      end
+    end
     return
   end
   if SG.db.popupOff then SG:HidePopup(); return end
@@ -124,6 +205,7 @@ function SG:CheckPrompt()
 end
 
 local function schedule()
+  SG.swap.waiting = true
   SG.swap.token = SG.swap.token + 1
   local my = SG.swap.token
   C_Timer.After(DEBOUNCE, function() if my == SG.swap.token then SG:CheckPrompt() end end)
@@ -143,7 +225,21 @@ function SG:AcceptPrompt()
 end
 
 SG:Listen("RECOMMENDATION_CHANGED", function() schedule() end)
-SG:On("PLAYER_REGEN_DISABLED", function() SG.swap.token = SG.swap.token + 1; SG:HidePopup(true, true) end)
+-- a Swap-mode swap that was about to happen when the pull started: say so (it runs again after combat)
+local function pendingAuto()
+  local recs = SG.recs
+  if not (SG.swap.waiting and SG.char.autoSwap and recs and #recs.list > 0) then return nil end
+  if SG.swap.dismissed[SG.RecsKey(recs.list, recs.situation)] then return nil end
+  return recs
+end
+
+SG:On("PLAYER_REGEN_DISABLED", function()
+  local missed = pendingAuto()
+  SG.swap.waiting = nil
+  SG.swap.token = SG.swap.token + 1
+  SG:HidePopup(true, true)
+  if missed then SG:NoteFailed(missed.list, "combat started", "Tries again after combat") end
+end)
 SG:On("PLAYER_REGEN_ENABLED", function()
   if SG.RefreshRecommendation then SG.RefreshRecommendation("combat ended") end
   schedule()
