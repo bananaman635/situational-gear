@@ -9,3 +9,4 @@ ignore:
   - .github
   - .gitignore
   - RELEASING.md
+  - .gitattributes
