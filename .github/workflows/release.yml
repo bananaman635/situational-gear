@@ -1,0 +1,32 @@
+name: Release
+
+# Push a tag like v1.0.0 to publish. The packager builds SituationalGear-<tag>-forever.zip
+# and attaches it to a GitHub Release, which is what WowUp downloads and updates from.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install lupa
+      - name: Smoke tests
+        run: python tests/smoke.py
+
+      - name: Package and publish
+        uses: BigWigsMods/packager@v2
+        with:
+          args: -g forever
+        env:
+          GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}

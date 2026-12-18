@@ -1,0 +1,142 @@
+-- Slash commands: /sg
+local _, SG = ...
+
+-- Enemy groups that items in the data care about (for /sg tag)
+local GROUPS = {}
+for _, it in pairs(SG.Items) do
+  if it.fams then for _, f in ipairs(it.fams) do GROUPS[f] = true end end
+end
+-- Creature types the game reports (beast, undead ...)
+local TYPES = {}
+for _, key in pairs(SG.CreatureTypes) do TYPES[key] = true end
+local function typeList()
+  local t = {}
+  for k in pairs(TYPES) do t[#t + 1] = k:lower() end
+  table.sort(t)
+  return table.concat(t, ", ")
+end
+
+local function groupList()
+  local t = {}
+  for k in pairs(GROUPS) do t[#t + 1] = k:lower() end
+  table.sort(t)
+  return table.concat(t, ", ")
+end
+
+local function help()
+  SG:Print("/sg opens the options. Commands:")
+  print("  /sg ctx  - show where you are and what you're targeting")
+  print("  /sg debug  - print every context change to chat (toggle)")
+  print("  /sg tag <group>  - remember your target's enemy group (e.g. /sg tag troll)")
+  print("  /sg untag  - forget your target's enemy group")
+  print("  /sg groups  - list enemy groups items care about")
+  print("  /sg items  - list the situational items you're wearing or carrying")
+  print("  /sg best  - what to swap to right now (and why)")
+  print("  /sg popup  - show the alert again (/sg popup reset puts it back at the top of the screen)")
+  print("  /sg test  - show a test alert (again for another biome)")
+  print("  /sg move  - unlock the alert and biome label to drag them (again to lock)")
+  print("  /sg ignore <item>  - never suggest that item (shift-click Equip on the alert does the same); /sg unignore <item>")
+  print("  /sg slot trinket top|bottom|auto  - which trinket comes off when SG swaps one in (same for ring)")
+  print("  /sg auto on|off  - let SG equip the best gear itself, out of combat (default off)")
+  print("  /sg about  - version, data build and credits")
+end
+
+SLASH_SITUATIONALGEAR1 = "/sg"
+SlashCmdList.SITUATIONALGEAR = function(msg)
+  msg = (msg or ""):match("^%s*(.-)%s*$")
+  local cmd, rest = msg:match("^(%S*)%s*(.-)$")
+  cmd = (cmd or ""):lower()
+
+  if cmd == "" or cmd == "options" or cmd == "config" then
+    SG:OpenOptions()
+  elseif cmd == "help" then
+    help()
+  elseif cmd == "ctx" then
+    SG:Print(SG:DescribeContext(false))
+  elseif cmd == "debug" then
+    SG.db.debug = not SG.db.debug
+    SG:Print("debug %s", SG.db.debug and "on" or "off")
+  elseif cmd == "tag" or cmd == "untag" then
+    local t = SG.ctx.target
+    if not t then SG:Print("target an enemy first"); return end
+    if not t.npcID then
+      if SG.ctx.inInstance then
+        SG:Print("inside dungeons and raids the game hides which mob this is, so tags can't work here. SG only uses biome bonuses inside instances.")
+      else
+        SG:Print("can't tag this target (the game didn't give an NPC ID)")
+      end
+      return
+    end
+    if cmd == "untag" then
+      SG.db.enemyTags[t.npcID] = nil
+      SG:Print("forgot enemy group for %s", t.name or ("NPC " .. t.npcID))
+    else
+      local key = rest:upper():gsub("[%s%-]+", "_")
+      if TYPES[key] then
+        SG:Print("%s is a creature type: SG reads it from the game automatically in the open world. Tags are only for enemy groups (%s).", rest:lower(), groupList())
+        return
+      end
+      if not GROUPS[key] then SG:Print("unknown group '%s'. Groups: %s", rest, groupList()); return end
+      SG.db.enemyTags[t.npcID] = key
+      SG:Print("%s is now tagged as %s (remembered for every %s)", t.name or ("NPC " .. t.npcID), key:lower(), t.name or "of this NPC")
+    end
+    SG:RefreshContext("tag")
+  elseif cmd == "items" then
+    SG:ListItems()
+  elseif cmd == "best" then
+    SG:PrintBest()
+  elseif cmd == "ignore" then
+    SG:Ignore(rest, true)
+  elseif cmd == "unignore" then
+    SG:Ignore(rest, false)
+  elseif cmd == "slot" then
+    local what, pos = rest:lower():match("^(%a*)%s*(%w*)$")
+    local group = (what == "trinket" or what == "trinkets") and "TRINKET" or (what == "ring" or what == "rings") and "FINGER" or nil
+    local n = ({ top = 1, ["1"] = 1, bottom = 2, ["2"] = 2, auto = 0, automatic = 0 })[pos or ""]
+    if group and n then
+      SG:SetReplaceSlot(group, n)
+      SG:Print("swapping in a %s now takes off %s.", SG.PAIR_NAMES[group], SG:ReplaceText(group))
+      if SG.RefreshOptions then SG:RefreshOptions() end
+    else
+      SG:Print("swapping in a trinket takes off %s.", SG:ReplaceText("TRINKET"))
+      SG:Print("swapping in a ring takes off %s.", SG:ReplaceText("FINGER"))
+      print("  change it with /sg slot trinket top|bottom|auto (or ring), or in the options (/sg)")
+    end
+  elseif cmd == "auto" then
+    local a = rest:lower()
+    if a == "on" then SG.char.autoSwap = true; SG:Print("auto-swap on: SG equips the best gear itself before pulls (never in combat). /sg auto off to stop.")
+    elseif a == "off" then SG.char.autoSwap = nil; SG:Print("auto-swap off: SG asks with the alert.")
+    else SG:Print("auto-swap is %s. /sg auto on or /sg auto off", SG.char.autoSwap and "on" or "off") end
+  elseif cmd == "popup" then
+    if rest:lower() == "reset" then SG:ResetPopupPosition(); SG:Print("alert moved back to the top of the screen")
+    else
+      wipe(SG.swap.dismissed)
+      if SG.RefreshRecommendation then SG.RefreshRecommendation("popup") end
+      SG:CheckPrompt()
+      if not SG:PopupShown() then SG:Print("nothing to swap right now") end
+    end
+  elseif cmd == "move" or cmd == "unlock" or cmd == "lock" then
+    local on = cmd == "unlock" or (cmd == "move" and not SG:Unlocked())
+    SG:SetUnlocked(on)
+    SG:Print(on and "frames unlocked: drag the alert and biome label, then Done (or /sg move) to lock" or "frames locked")
+  elseif cmd == "test" then
+    if not SG:TestAlert() then SG:Print("no biome items in the data to show") end
+  elseif cmd == "groups" then
+    SG:Print("enemy groups: %s", groupList())
+  elseif cmd == "about" then
+    local d = SG.DataVersion
+    SG:Print("Situational Gear %s - data for build %s (generated %s)", tostring(SG.version), d.build, d.generated)
+    print("  Biome and area data: WoW: Forever game files. Item data: wowsims/forever (MIT), https://github.com/wowsims/forever")
+  else
+    help()
+  end
+end
+
+-- warn once if the client build differs from the data build
+SG:Listen("LOADED", function()
+  local build = select(2, GetBuildInfo())
+  local dataBuild = SG.DataVersion.build:match("(%d+)$")
+  if build and dataBuild and tostring(build) ~= dataBuild then
+    SG:Debug("data was generated for build %s, your client is %s. Biomes may be slightly out of date.", dataBuild, tostring(build))
+  end
+end)

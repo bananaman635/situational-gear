@@ -1,0 +1,80 @@
+-- Situational Gear: core (namespace, events, callbacks, saved variables)
+local ADDON, SG = ...
+SG.name = ADDON
+SG.version = C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON, "Version") or "dev"
+if not SG.version or SG.version:find("@", 1, true) then SG.version = "dev" end
+
+local DEFAULTS = {
+  debug = false,      -- print context changes to chat
+  enemyTags = {},     -- [npcID] = enemy group key (e.g. "TROLL"), set with /sg tag
+  sound = false,      -- play a sound when the popup appears
+  popupOff = false,   -- true: never show the popup (auto-swap still works if it's on)
+  showLabel = true,   -- biome label under the minimap
+  bagBadges = true,   -- biome icons on items in your bags
+  tooltipLine = true, -- biome line in item tooltips
+  pos = {},           -- [frame key] = { point, relPoint, x, y } for frames you dragged
+}
+
+function SG:Print(fmt, ...)
+  local msg = select("#", ...) > 0 and string.format(fmt, ...) or fmt
+  print("|cffe6c35a[SG]|r " .. msg)
+end
+
+function SG:Debug(fmt, ...)
+  if self.db and self.db.debug then self:Print("|cff888888" .. string.format(fmt, ...) .. "|r") end
+end
+
+------------------------------------------------------------------ events
+local frame = CreateFrame("Frame")
+local handlers = {}
+
+function SG:On(event, fn)
+  if not handlers[event] then
+    handlers[event] = {}
+    frame:RegisterEvent(event)
+  end
+  table.insert(handlers[event], fn)
+end
+
+frame:SetScript("OnEvent", function(_, event, ...)
+  local list = handlers[event]
+  if not list then return end
+  for i = 1, #list do
+    local ok, err = pcall(list[i], event, ...)
+    if not ok then SG:Print("|cffff5555error in %s: %s|r", event, tostring(err)) end
+  end
+end)
+
+------------------------------------------------------------------ internal callbacks
+local callbacks = {}
+function SG:Listen(name, fn)
+  callbacks[name] = callbacks[name] or {}
+  table.insert(callbacks[name], fn)
+end
+function SG:Fire(name, ...)
+  local list = callbacks[name]
+  if not list then return end
+  for i = 1, #list do
+    local ok, err = pcall(list[i], ...)
+    if not ok then SG:Print("|cffff5555error in %s: %s|r", name, tostring(err)) end
+  end
+end
+
+------------------------------------------------------------------ saved variables
+local function applyDefaults(db, defaults)
+  for k, v in pairs(defaults) do
+    if db[k] == nil then
+      if type(v) == "table" then db[k] = {} ; applyDefaults(db[k], v) else db[k] = v end
+    end
+  end
+end
+
+SG:On("ADDON_LOADED", function(_, name)
+  if name ~= ADDON then return end
+  SituationalGearDB = SituationalGearDB or {}
+  SituationalGearCharDB = SituationalGearCharDB or {}
+  applyDefaults(SituationalGearDB, DEFAULTS)
+  SG.db = SituationalGearDB
+  SG.char = SituationalGearCharDB
+  SG:Fire("LOADED")
+end)

@@ -1,0 +1,11 @@
+package-as: SituationalGear
+
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: markdown
+
+ignore:
+  - tests
+  - .github
+  - .gitignore
+  - RELEASING.md
