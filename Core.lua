@@ -11,10 +11,16 @@ local DEFAULTS = {
   popupOff = false,   -- true: never show the popup (auto-swap still works if it's on)
   showLabel = true,   -- biome label under the minimap
   bagBadges = true,   -- biome icons on items in your bags
+  bagTab = true,      -- the "Bonus gear" tab on your bag window
   tooltipLine = true, -- biome line in item tooltips
   pos = {},           -- [frame key] = { point, relPoint, x, y } for frames you dragged
   notes = "all",      -- notes after Swap mode changes gear: "all", "problems" (only failed swaps) or "off"
   putBack = true,     -- when a bonus ends, put back the item SG took off
+  bankPanel = true,   -- list your bonus gear when you open the bank
+  charTab = true,     -- the Gear sets tab on the character panel
+  raidBoss = "ask",   -- raid bosses (type hidden by the game): "ask" lights the raid button and shows the banner, "off"
+  pullPotions = true, -- raid bosses: the potion bar, and naming the slaying potion to drink when the fight starts
+  size = 100,         -- Display > Size: everything SG draws at 100, 115 or 130 %
 }
 
 function SG:Print(fmt, ...)

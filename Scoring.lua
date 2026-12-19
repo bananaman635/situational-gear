@@ -278,8 +278,12 @@ local function itemLevel(r)
   return (r.data and r.data.ilvl) or 0
 end
 
-function SG:Recommend()
-  local sit = SG:Situation()
+-- sitIn: a situation to use instead of the current one (the raid boss pick list asks "what if it's a Beast?").
+-- Gear you picked for a raid boss stays on while you're in that raid: normal suggestions leave those slots alone
+-- (SG.IsHeld, Raid.lua). The pick list itself may change them.
+function SG:Recommend(sitIn)
+  local sit = sitIn or SG:Situation()
+  local function held(slot) return not sitIn and SG.IsHeld ~= nil and SG.IsHeld(slot) end
   local recs, bag, seen = {}, {}, {}
   local cands = {}
   -- items SG took off earlier come first (so they keep their "original" mark), then your situational items
@@ -305,7 +309,10 @@ function SG:Recommend()
   local function act(r) if not r then return 0 end return (SG:ActiveBonus(r.data, sit)) end
   -- 2) boosted items whose bonus is on right now
   local best = {}   -- slot -> { r, v }
-  local function offer(slot, r, v, note) if not best[slot] or v > best[slot].v then best[slot] = { r = r, v = v, note = note } end end
+  local function offer(slot, r, v, note)
+    if held(slot) then return end
+    if not best[slot] or v > best[slot].v then best[slot] = { r = r, v = v, note = note } end
+  end
   for _, r in ipairs(bag) do
     if r.active > 0 and not r.original then
       local g = r.group
@@ -321,6 +328,7 @@ function SG:Recommend()
         -- the slot you chose to always swap out (/sg slot, options panel); otherwise the equipped one
         -- whose own bonus is weakest right now, ties going to the lower item level
         local slot = SG:ReplaceSlot(g)
+        local chosen = slot ~= nil
         if not slot then
           local a1, a2 = act(c1), act(c2)
           -- a slot holding something SG swapped in earlier, now doing nothing, goes first
@@ -330,6 +338,8 @@ function SG:Recommend()
           if idle1 ~= idle2 then slot = idle1 and s1 or s2
           elseif (a1 < a2) or (a1 == a2 and itemLevel(c1) <= itemLevel(c2)) then slot = s1 else slot = s2 end
         end
+        -- that one holds your raid boss pick: use the other, unless you chose which one comes off
+        if held(slot) and not chosen then slot = slot == s1 and s2 or s1 end
         local other = slot == s1 and c2 or c1
         if not (c1 and c1.id == r.id) and not (c2 and c2.id == r.id) and not blocked(other) then
           local cur = slot == s1 and c1 or c2
@@ -340,6 +350,8 @@ function SG:Recommend()
         local loc = r.equipLoc
         if loc == "INVTYPE_WEAPONOFFHAND" or loc == "INVTYPE_SHIELD" or loc == "INVTYPE_HOLDABLE" then
           if not (mh and mh.equipLoc == "INVTYPE_2HWEAPON") and r.active > act(equippedRecord(17)) then offer(17, r, r.active) end
+        elseif loc == "INVTYPE_2HWEAPON" and held(17) then
+          -- a two-hander would push your raid boss pick out of the off hand
         elseif r.active > act(mh) then
           local note = loc == "INVTYPE_2HWEAPON" and equippedRecord(17) and "your off-hand goes to your bags"
                     or (mh and mh.equipLoc == "INVTYPE_2HWEAPON" and loc ~= "INVTYPE_2HWEAPON") and "leaves your off hand empty" or nil
@@ -360,7 +372,7 @@ function SG:Recommend()
   -- that slot now -> offer your usual item back
   for _, orig in ipairs(bag) do
     local slot = orig.original
-    if slot and not best[slot] and SG.db.putBack ~= false then
+    if slot and not sitIn and not best[slot] and SG.db.putBack ~= false and not held(slot) then
       local cur = equippedRecord(slot)
       if cur and act(cur) == 0 then
         local curName = cur.link and cur.link:match("%[(.-)%]")

@@ -17,6 +17,7 @@ function wipe(t) for k in pairs(t) do t[k]=nil end return t end
 C_AddOns = { GetAddOnMetadata = function() return "1.0.0-rc6" end }
 NOW = 100000
 function time() return NOW end
+function GetTime() return NOW end
 function GetBuildInfo() return "1.60.1", "71427", "Dec 10 2026", 16001 end
 W = { zone="", sub="", map=1, inst=false, itype="none", swim=false, combat=false, target=nil, secretUnits=false, localized=nil }
 function GetZoneText() return W.zone end
@@ -34,6 +35,9 @@ function UnitCanAttack() return W.target and S(W.target.hostile) end
 function UnitCreatureType(u) if not W.target then return nil end if W.secretUnits or W.secretType or W.secretIdentity then return SECRET, SECRET end return W.target.tname, W.target.tid end
 function UnitClassification(u) return W.target and S(W.target.cls or "normal") end
 function UnitGUID(u) if W.target and W.secretIdentity then return SECRET end return W.target and S(W.target.guid) end
+function UnitIsBossMob(u) return W.target ~= nil and W.target.boss == true end
+function UnitIsDead(u) return W.target ~= nil and W.target.dead == true end
+function UnitIsDeadOrGhost(u) return W.dead == true end
 TIMERS = {}; TICKERS = {}
 C_Timer = { After = function(d, fn) TIMERS[#TIMERS+1] = fn end, NewTicker = function(d, fn) TICKERS[#TICKERS+1] = fn end }
 -- runs the alert's motion to its end (the game would do this over a few hundred ms)
@@ -50,7 +54,8 @@ function widget(extra)
   w.Hide = function(self) self.shown = false end
   w.SetShown = function(self, v) self.shown = v and true or false end
   w.IsShown = function(self) return self.shown end
-  w.SetText = function(self, t) self.text = t end
+  w.SetText = function(self, t) self.text = t; self.fmt = nil; self.fmtArg = nil end
+  w.SetFormattedText = function(self, fmt, v) self.text = nil; self.fmt = fmt; self.fmtArg = v end
   w.GetText = function(self) return self.text end
   w.SetChecked = function(self, v) self.checked = v and true or false end
   w.GetChecked = function(self) return self.checked end
@@ -59,15 +64,20 @@ function widget(extra)
   w.SetAlpha = function(self, a) self.alpha = a end
   w.GetAlpha = function(self) return self.alpha end
   w.SetPoint = function(self, ...) self.lastPoint = { ... } end
+  w.SetScale = function(self, s) self.scale = s end
+  w.GetScale = function(self) return self.scale or 1 end
+  w.SetSize = function(self, a, b) self.w, self.h = a, b end
+  w.SetFont = function(self, path, size) self.fontSize = size end
   w.CreateAnimationGroup = function() local g = widget(); g.CreateAnimation = function() return widget() end; return g end
   w.CreateFontString = function() return widget() end
   w.CreateTexture = function() return widget() end
   return w
 end
 UIParent = widget()
-function CreateFrame(kind, name)
+function CreateFrame(kind, name, parent, template)
   local fr = widget()
-  fr.events = {}; fr.scripts = {}
+  fr.events = {}; fr.scripts = {}; fr.template = template; fr.attrs = {}
+  function fr:SetAttribute(k, v) self.attrs[k] = v end
   function fr:RegisterEvent(e) self.events[e] = true end
   function fr:SetScript(k, f) self.scripts[k] = f end
   FRAMES[#FRAMES+1] = fr
@@ -644,7 +654,7 @@ run('SG_NS._optionsUI.guideSearch:SetText("zzzz"); SG_NS._optionsUI.guideSearch.
 check("guide: no match says so", "zzzz" in (g('SG_NS._optionsUI.guideEmpty.text') or "") and not g('SG_NS._optionsUI.guideRows[1].shown'))
 run('SG_NS._optionsUI.guideSearch:SetText(""); SG_NS._optionsUI.guideSearch.scripts.OnTextChanged(SG_NS._optionsUI.guideSearch)')
 run('CLICK(SG_NS._optionsUI.guideKind[2])')
-check("guide: Creature types, with the open-world note", g('SG_NS._optionsUI.guide.kind') == "M" and "Open world only" in g('SG_NS._optionsUI.guideNote.text'))
+check("guide: Creature types, with the note on where they count", g('SG_NS._optionsUI.guide.kind') == "M" and "Open world, and raid bosses" in g('SG_NS._optionsUI.guideNote.text') and "Not in dungeons" in g('SG_NS._optionsUI.guideNote.text'))
 mobs = [g(f'SG_NS._optionsUI.guideGroups[{i}].text.text') for i in range(1, 9) if g(f'SG_NS._optionsUI.guideGroups[{i}].shown')]
 check("guide: all 8 creature types", mobs == ["Beasts", "Demons", "Dragonkin", "Elementals", "Giants", "Humanoids", "Mechanicals", "Undead"], mobs)
 run('CLICK(SG_NS._optionsUI.guideGroups[8])')
@@ -792,6 +802,36 @@ check("EllesmereUI: loadPos reports them back", L.eval("EUI.elements.SG_alert.lo
 run('EllesmereUI.ToggleUnlockMode()')
 check("EllesmereUI: closing its Unlock Mode removes the sample", not pop() and not L.eval("SituationalGearPopup:IsShown()"))
 
+run('SG_NS:TestAlert(); FLUSH_MOTION(); SituationalGearPopup.later:SetAlpha(0); SituationalGearPopup.swap.scripts.OnEnter(SituationalGearPopup.swap)')
+check("the alert's x shows when the mouse is on Equip too", L.eval("SituationalGearPopup.later.alpha") == 1)
+run('SG_NS:HidePopup(true, true)')
+
+# 13h2. sizes: the alert 360x64 with 16 / 14 / 13 text, nothing below 12, and Display > Size
+P = "SituationalGearPopup"
+check("the alert is 360x64 with a 64 icon", L.eval(f"{P}.w") == 360 and L.eval(f"{P}.h") == 64 and L.eval(f"{P}.icon.w") == 64, (L.eval(f"{P}.w"), L.eval(f"{P}.h")))
+check("...its text 16 / 14 / 13, Equip 14", [L.eval(f"{P}.{k}.fontSize") for k in ("name", "sub", "subTail", "swap.text")] == [16, 14, 13, 14],
+      [L.eval(f"{P}.{k}.fontSize") for k in ("name", "sub", "subTail", "swap.text")])
+check("...and its x is a 20 px target", L.eval(f"{P}.later.w") == 20 and L.eval(f"{P}.later.h") == 20)
+check("no SG text below 12", L.eval("SG_NS.Style.Text(UIParent, 9).fontSize") == 12)
+run('SG_NS:TestPullPrompt()')
+check("the pull prompt matches the alert", L.eval("SituationalGearPullPrompt.w") == 360 and L.eval("SituationalGearPullPrompt.h") == 64 and L.eval("SituationalGearPullPrompt.name.fontSize") == 16)
+run('SG_NS:HidePullPrompt()')
+run('SG_NS.db.pos.alert = { "CENTER", "CENTER", 100, -52 }; SG_NS:OpenOptions("display")')
+check("Display: Size starts at 100%", L.eval("SG_NS._optionsUI.size[1].checked") is True and L.eval("SG_NS.db.size") == 100)
+run('CLICK(SG_NS._optionsUI.size[3])')
+check("Size 130%: the alert, the label and this window grow", L.eval("SG_NS.db.size") == 130 and L.eval(f"{P}.scale") == 1.3
+      and L.eval("SituationalGearLabel.scale") == 1.3 and L.eval("SituationalGearWindow.scale") == 1.3)
+check("...and the alert stays on its spot (its offset is in its own, larger units)",
+      L.eval(f"math.abs({P}.lastPoint[4] * 1.3 - 100) < 0.01 and math.abs({P}.lastPoint[5] * 1.3 + 52) < 0.01") is True, L.eval(f"{P}.lastPoint"))
+run(f'{P}.GetWidth = function() return 360 end; {P}.GetHeight = function() return 64 end')
+check("EllesmereUI's Unlock Mode is told the grown size", L.eval("math.abs(select(1, EUI.elements.SG_alert.getSize()) - 468) < 0.01") is True, L.eval("EUI.elements.SG_alert.getSize()"))
+run(f'{P}.GetWidth = nil; {P}.GetHeight = nil')
+run('W.combat = true; CLICK(SG_NS._optionsUI.size[1])')
+check("in combat the size waits", L.eval("SG_NS.db.size") == 100 and L.eval(f"{P}.scale") == 1.3)
+run('W.combat = false; FIRE("PLAYER_REGEN_ENABLED")')
+check("...and changes when combat ends", L.eval(f"{P}.scale") == 1 and L.eval(f"{P}.lastPoint[4]") == 100)
+run('SG_NS._optionsWindow():Hide(); SG_NS.db.pos.alert = nil')
+
 # 13i. motion: the alert drops in, lifts out, and vanishes at once when combat starts
 run('SG_NS:HidePopup(true, true); SG_NS.db.sound = false')
 run('SG_NS:TestAlert()')
@@ -871,8 +911,623 @@ check("tooltip: not added twice to the same tooltip", len(L.eval("GameTooltip.li
 run('GameTooltip.lines = {}; GameTooltip.sgDone = nil; SG_NS.db.tooltipLine = false; TTPOST[1](GameTooltip, { id = 12930 }); SG_NS.db.tooltipLine = true')
 check("tooltip: switched off -> nothing added", len(L.eval("GameTooltip.lines")) == 0)
 
+# 13e. gear sets: bonus gear only, from worn / bags / bank; the bank panel beside the bank window
+run(r"""
+W.combat = false
+INV.items = {}; INV.equipped = {}; INV.bags = { [0] = {}, [1] = {} }; INV.secretTips = false; INV.bagsFull = false
+INV.items[12930] = { name = "Briarwood Reed", loc = "INVTYPE_TRINKET" }
+INV.items[12709] = { name = "Pip's Skinner", loc = "INVTYPE_WEAPON", tip = { "Equip: +30 Attack Power when fighting Beasts." } }
+INV.items[18469] = { name = "Royal Seal of Eldre'Thalas", loc = "INVTYPE_TRINKET" }
+INV.items[900022] = { name = "Test Stamina Trinket", loc = "INVTYPE_TRINKET", tip = { "Equip: +10 Stamina." } }
+INV.items[900001] = { name = "Test Ghoulbane Band", loc = "INVTYPE_FINGER", tip = { "Equip: +40 Attack Power against Undead." } }
+INV.items[900020] = { name = "Test Lost Ring", loc = "INVTYPE_FINGER", tip = { "Equip: +20 Attack Power against Demons." } }
+INV.items[900021] = { name = "Test Plain Boots", loc = "INVTYPE_FEET", tip = { "Equip: +5 Agility." } }
+INV.equipped[13] = 12930
+INV.bags[0] = { 12709, 900022, nil, nil, 900021 }
+C_Container.UseContainerItem = function(bag, slot)
+  local id = INV.bags[bag][slot]; if not id then return end
+  for i = 1, 16 do if INV.bags[0][i] == nil then INV.bags[0][i] = id; INV.bags[bag][slot] = nil; MOVED = (MOVED or 0) + 1; return end end
+end
+SG_NS.char.bank = nil; SG_NS.char.sets = nil
+SG_NS.ScanInventory(); RUN_TIMERS()
+""")
+def names(lst): return sorted(str(lst[i].name) for i in range(1, len(lst) + 1)) if lst else []
+check("sets: Worn tab lists only bonus gear you're wearing", names(L.eval('SG_NS:BonusGear("worn")')) == ["Briarwood Reed"], names(L.eval('SG_NS:BonusGear("worn")')))
+check("sets: Bags tab skips gear without a bonus", names(L.eval('SG_NS:BonusGear("bags")')) == ["Pip's Skinner"], names(L.eval('SG_NS:BonusGear("bags")')))
+check("sets: Bank tab empty before your first bank visit", len(L.eval('SG_NS:BonusGear("bank")')) == 0)
+run(r"""
+BankFrame = widget(); BankFrame.shown = true
+INV.bags[-1] = { 18469, 900022, 900001 }
+FIRE("BANKFRAME_OPENED"); RUN_TIMERS(); RUN_TIMERS()
+""")
+check("bank snapshot: bonus gear only (the Stamina trinket is left out)", names(L.eval('SG_NS:BonusGear("bank")')) == ["Royal Seal of Eldre'Thalas", "Test Ghoulbane Band"], names(L.eval('SG_NS:BonusGear("bank")')))
+g, col, txt = L.eval('SG_NS.BonusLabel(SG_NS.ItemData(900001) or SG_NS.char.bank.items[2].data)')
+check("bonus line for a creature item: 'Undead +40 AP'", txt == "Undead +40 AP", (g, txt))
+g, col, txt = L.eval('SG_NS.BonusLabel(SG_NS.Items[12930])')
+check("bonus line for a biome item names the biome", "Swamp" in str(txt), txt)
+run(r"""
+TSET = SG_NS:NewSet(); TSET.name = "Maraudon"
+SG_NS:AddToSet(TSET, { { id = 12930 }, { id = 12709 }, { id = 18469 }, { id = 900020 }, { id = 12930 } })
+""")
+st = L.eval("SG_NS:SetStatus(TSET)")
+check("set: duplicates skipped, worn / bags / bank / missing counted", L.eval("#TSET.items") == 4 and (st.worn, st.bags, st.bank, st.missing) == (1, 1, 1, 1), (L.eval("#TSET.items"), st.worn, st.bags, st.bank, st.missing))
+check("bank panel: shown beside the bank window", L.eval("SituationalGearBank and SituationalGearBank:IsShown()") is True and L.eval("SituationalGearBank.lastPoint[2] == BankFrame") is True and L.eval("SituationalGearBank.lastPoint[3]") == "TOPRIGHT")
+check("bank panel: summary line", L.eval("SituationalGearBank.summary.text") == "1 item for 1 set is in your bank.", L.eval("SituationalGearBank.summary.text"))
+rows = [(L.eval(f"SituationalGearBank.rows[{i}].title.text"), L.eval(f"SituationalGearBank.rows[{i}].tag.text"), L.eval(f"SituationalGearBank.rows[{i}].status.text")) for i in range(1, 6)]
+check("bank panel: set header then each item tagged Worn / Bags / Bank / Missing",
+      rows[0][0] == "Maraudon" and rows[0][2] == "1 in bank" and [r[1] for r in rows[1:]] == ["Worn", "Bags", "Bank", "Missing"], rows)
+check("bank panel: missing item says it's not in bank or bags", L.eval("SituationalGearBank.rows[5].note.text") == "not in bank or bags")
+check("bank panel: Take out all 1", L.eval("SituationalGearBank.all.text.text") == "Take out all 1", L.eval("SituationalGearBank.all.text.text"))
+run('MOVED = 0; CLICK(SituationalGearBank.all); RUN_TIMERS(); FIRE("PLAYERBANKSLOTS_CHANGED"); FIRE("BAG_UPDATE_DELAYED"); RUN_TIMERS()')
+check("Take out all: the Royal Seal moved into your bags, nothing else", L.eval("MOVED") == 1 and L.eval("(SG_NS:ItemLocation(18469))") == "bags" and L.eval("INV.bags[-1][3]") == 900001, (L.eval("MOVED"), L.eval("SG_NS:ItemLocation(18469)"), L.eval("INV.bags[-1][3]")))
+check("bank panel: refreshed after the move", L.eval("SituationalGearBank.summary.text") == "Nothing from your sets is in your bank.", L.eval("SituationalGearBank.summary.text"))
+run('INV.bagsFull = true; MOVED = 0; SG_NS:AddToSet(TSET, { { id = 900001 } }); CLICK(SituationalGearBank.all); RUN_TIMERS(); INV.bagsFull = false')
+check("Take out: nothing moves with full bags", L.eval("MOVED") == 0)
+check("bank panel: New set in the footer on the Gear sets tab", L.eval("SituationalGearBank.new:IsShown()") is True and L.eval("SituationalGearBank.new.text.text") == "New set")
+run('NSETS = #SG_NS.Sets(); CLICK(SituationalGearBank.new)')
+check("bank panel: New set opens the Gear sets page with a new set selected", L.eval("SituationalGearWindow:IsShown()") is True and L.eval("SG_NS._optionsUI.page") == "sets" and L.eval("#SG_NS.Sets()") == L.eval("NSETS") + 1 and L.eval("SG_NS._optionsUI.sets.sel") == L.eval("#SG_NS.Sets()"), (L.eval("SG_NS._optionsUI.page"), L.eval("#SG_NS.Sets()")))
+run('SG_NS:DeleteSet(SG_NS.Sets()[#SG_NS.Sets()]); SituationalGearWindow:Hide(); SG_NS:RefreshBank()')
+run('W.combat = true; FIRE("PLAYER_REGEN_DISABLED")')
+check("bank panel: hidden in combat", L.eval("SituationalGearBank:IsShown()") is False)
+run('W.combat = false; FIRE("PLAYER_REGEN_ENABLED"); RUN_TIMERS()')
+check("...back after combat while the bank is open", L.eval("SituationalGearBank:IsShown()") is True)
+run('FIRE("BANKFRAME_CLOSED")')
+check("bank closed: panel hidden, the bank item is still known to be in your bank", L.eval("SituationalGearBank:IsShown()") is False and L.eval("(SG_NS:ItemLocation(900001))") == "bank", (L.eval("SituationalGearBank:IsShown()"), L.eval("SG_NS:ItemLocation(900001)")))
+run('SG_NS.db.bankPanel = false; FIRE("BANKFRAME_OPENED"); RUN_TIMERS(); RUN_TIMERS()')
+check("Bank panel switched off: not shown", L.eval("SituationalGearBank:IsShown()") is False)
+run('FIRE("BANKFRAME_CLOSED"); SG_NS.db.bankPanel = true')
+
+# the Gear sets page
+run('SG_NS:OpenOptions("sets")')
+U = "SG_NS._optionsUI.sets"
+check("Gear sets page: the set listed with its status", L.eval(U + ".rows[1].name.text") == "Maraudon" and "missing" in str(L.eval(U + ".rows[1].what.text")), (L.eval(U + ".rows[1].name.text"), L.eval(U + ".rows[1].what.text")))
+items = [(L.eval(f"{U}.items[{i}].name.text"), L.eval(f"{U}.items[{i}].tag.text")) for i in range(1, 6)]
+check("Gear sets page: items with where they are", items == [("Briarwood Reed", "Worn"), ("Pip's Skinner", "In bags"), ("Royal Seal of Eldre'Thalas", "In bags"), ("item 900020", "Missing"), ("item 900001", "In bank")] or [i[1] for i in items] == ["Worn", "In bags", "In bags", "Missing", "In bank"], items)
+check("Gear sets page: footer says what's left to put on", "to put on" in str(L.eval(U + ".status.text")), L.eval(U + ".status.text"))
+run(f'CLICK({U}.addMore)')
+check("picker: tabs show counts, Worn first", L.eval(U + ".pick:IsShown()") is True and L.eval(U + ".tabs[1].text.text") == "Worn 1" and L.eval(U + ".tabs[2].text.text") == "Bags 2" and L.eval(U + ".tabs[3].text.text") == "Bank 1", (L.eval(U + ".tabs[1].text.text"), L.eval(U + ".tabs[2].text.text"), L.eval(U + ".tabs[3].text.text")))
+check("picker: item already in the set is marked", L.eval(U + ".picks[1].inSet.text") == "In set")
+run(f'CLICK({U}.picks[1])')
+check("picker: unticking an item in the set marks it for removal", L.eval(U + ".picks[1].inSet.text") == "Removing" and L.eval(U + ".add.text.text") == "Remove 1 item" and "1 to remove" in str(L.eval(U + ".hint.text")), (L.eval(U + ".picks[1].inSet.text"), L.eval(U + ".add.text.text")))
+run(f'CLICK({U}.picks[1])')
+check("picker: ticking it again keeps it", L.eval(U + ".picks[1].inSet.text") == "In set" and L.eval(U + ".add.text.text") == "Add")
+run(f'CLICK({U}.tabs[3])')
+check("picker: Bank tab says it's from your last visit", L.eval(U + ".hint.text") == "From your last bank visit")
+run('TSET2 = SG_NS:NewSet(); TSET2.name = "Nights"; SG_NS._optionsUI.sets.sel = 2; SG_NS._optionsUI.sets.picking = false; SG_NS:RefreshOptions()')
+check("new set: empty state with Add items", L.eval(U + ".empty:IsShown()") is True)
+run(f'CLICK({U}.addItems); CLICK({U}.tabs[2]); CLICK({U}.picks[1]); SG_NS:RefreshOptions()')
+check("picker: ticking shows 'Add 1 item'", L.eval(U + ".add.text.text") == "Add 1 item", L.eval(U + ".add.text.text"))
+run(f'CLICK({U}.add)')
+check("picker: Add puts it in the set and closes the picker", L.eval("#TSET2.items") == 1 and L.eval(U + ".pick:IsShown()") is False)
+run(f'CLICK({U}.addMore); CLICK({U}.tabs[2]); CLICK({U}.picks[1]); CLICK({U}.add)')
+check("picker: Remove takes it out of the set", L.eval("#TSET2.items") == 0)
+run(f'CLICK({U}.addItems); CLICK({U}.tabs[2]); CLICK({U}.picks[1]); CLICK({U}.add)')
+run(f'EQUIPS = {{}}; SG_NS.char.swappedOut = {{}}; CLICK({U}.equip); EQUIP_EVENTS()')
+check("Equip set: puts the bag item on", any("@16" in str(e) or "@17" in str(e) for e in L.eval("EQUIPS").values()) and L.eval("(SG_NS:ItemLocation(TSET2.items[1].id))") == "worn", list(L.eval("EQUIPS").values()))
+check("Equip set: no put-back offer for a set you chose", L.eval("(function() local t = SG_NS.char.swappedOut or {}; return next(t) == nil end)()") is True, L.eval("(function() local o = {}; for k, v in pairs(SG_NS.char.swappedOut or {}) do o[#o+1] = k .. '=' .. tostring(v.id) end; return table.concat(o, ',') end)()"))
+run(f'CLICK({U}.delete)')
+check("Delete removes the set", L.eval("#SG_NS.Sets()") == 1 and L.eval(U + ".rows[1].name.text") == "Maraudon")
+run(f'SG_NS:RemoveFromSet(TSET, 4); SG_NS:RefreshOptions()')
+check("remove an item from a set", L.eval("#TSET.items") == 4)
+
+run("function MK(h) return SG_NS._marks[h] or {} end")
+# 13f. Deposit (bonus gear from your bags into the bank) and the Bonus gear tab on the bags
+run(r"""
+INV.equipped = { [13] = 12930 }
+INV.bags[0] = { 12709, 900022, 18469, nil, 900021 }
+INV.bags[-1] = { nil, nil, 900001 }
+C_Container.UseContainerItem = function(bag, slot)
+  local id = INV.bags[bag][slot]; if not id then return end
+  local dest = (bag >= 0 and SG_NS.bankOpen) and INV.bags[-1] or INV.bags[0]
+  for i = 1, 16 do if dest[i] == nil then dest[i] = id; INV.bags[bag][slot] = nil; MOVED = (MOVED or 0) + 1; return end end
+end
+SG_NS.ScanInventory(); RUN_TIMERS()
+FIRE("BANKFRAME_OPENED"); RUN_TIMERS(); RUN_TIMERS()
+CLICK(SituationalGearBank.tabs[2])
+""")
+B = "SituationalGearBank"
+check("Deposit tab: counts the bonus gear in your bags", L.eval(B + ".tabs[2].text.text") == "Deposit 2", L.eval(B + ".tabs[2].text.text"))
+drows = [(L.eval(f"{B}.rows[{i}].name.text"), L.eval(f"{B}.rows[{i}].inSet.text"), L.eval(f"{B}.rows[{i}]:IsShown()")) for i in (1, 2, 3)]
+check("Deposit tab: lists only bonus gear, with the set it's in", drows[0][0] == "Pip's Skinner" and drows[1][0] == "Royal Seal of Eldre'Thalas" and drows[1][1] == "Maraudon" and drows[2][2] is False, drows)
+check("Deposit tab: all ticked, 'Deposit 2', free bank slots", L.eval(B + ".all.text.text") == "Deposit 2" and L.eval(B + ".free.text") == "15 free bank slots", (L.eval(B + ".all.text.text"), L.eval(B + ".free.text")))
+run(f'CLICK({B}.rows[2])')
+check("untick one: 'Deposit 1', summary says one is kept", L.eval(B + ".all.text.text") == "Deposit 1" and "Keeping 1" in str(L.eval(B + ".summary.text")), (L.eval(B + ".all.text.text"), L.eval(B + ".summary.text")))
+run(f'MOVED = 0; CLICK({B}.all); RUN_TIMERS(); FIRE("BAG_UPDATE_DELAYED"); RUN_TIMERS()')
+check("Deposit: the ticked item went into the bank, the kept one stayed", L.eval("MOVED") == 1 and L.eval("(SG_NS:ItemLocation(12709))") == "bank" and L.eval("(SG_NS:ItemLocation(18469))") == "bags", (L.eval("MOVED"), L.eval("(SG_NS:ItemLocation(12709))")))
+check("Deposit tab after: 'Keeping the last bonus item in your bags.'", L.eval(B + ".summary.text") == "Keeping the last bonus item in your bags." and L.eval(B + ".tabs[2].text.text") == "Deposit 1", L.eval(B + ".summary.text"))
+run(f'CLICK({B}.tabs[1])')
+check("back on Gear sets: set header and item tags again", L.eval(B + ".rows[1].title.text") == "Maraudon" and L.eval(B + ".rows[2].tag:IsShown()") is not False and L.eval(B + ".rows[2].box:IsShown()") is False)
+run('FIRE("BANKFRAME_CLOSED")')
+
+run(r"""
+BTN.visible = true
+INV.bags[0][1] = 900022
+SG_NS:RefreshBadges(); RUN_TIMERS()
+""")
+check("Bonus gear tab: shown on the bag window", L.eval("SituationalGearBagTab and SituationalGearBagTab:IsShown()") is True)
+run('CLICK(SituationalGearBagTab); RUN_TIMERS()')
+check("tab on: gear without a bonus is dimmed", L.eval("SG_NS.highlight") is True and L.eval("MK(BTN).dim and MK(BTN).dim:IsShown()") is True and not L.eval("MK(BTN).edge and MK(BTN).edge:IsShown()"))
+run('INV.bags[0][1] = 18469; SG_NS:RefreshBadges(); RUN_TIMERS()')
+check("tab on: bonus gear gets the edge, not dimmed", L.eval("MK(BTN).edge:IsShown()") is True and L.eval("MK(BTN).dim:IsShown()") is False)
+bg = L.eval("(function() local b = BAGANATOR.onInit(widget()); return BAGANATOR.onUpdate(b, { itemID = 900001 }), b:IsShown() end)()")
+check("Baganator: with the tab on, the corner badge shows on a creature-bonus item too", bg[0] is True and bg[1] is True, bg)
+run('CLICK(SituationalGearBagTab); RUN_TIMERS()')
+check("tab off: edges and dimming gone", L.eval("SG_NS.highlight") is False and L.eval("MK(BTN).edge:IsShown()") is False and L.eval("MK(BTN).dim:IsShown()") is False)
+bg2 = L.eval("(function() local b = BAGANATOR.onInit(widget()); return BAGANATOR.onUpdate(b, { itemID = 900001 }) end)()")
+check("Baganator: tab off, no badge for a non-biome item", not bg2, bg2)
+run('SG_NS.db.bagTab = false; SG_NS.RefreshBagTab()')
+check("Display switch off: no tab", L.eval("SituationalGearBagTab:IsShown()") is False)
+run('SG_NS.db.bagTab = true; BTN.visible = false; SG_NS.RefreshBagTab()')
+check("bags closed: tab hidden", L.eval("SituationalGearBagTab:IsShown()") is False)
+
+# 13g. Baganator: the Bonus gear button in its own button row, and dimming through the corner hook
+run(r"""
+REGIONS = {}; SKINNED = {}; LAYOUTS = 0
+Baganator.API.RegisterRegion = function(label, id, view, pos, frame) REGIONS[#REGIONS+1] = { id = id, view = view, pos = pos, frame = frame } end
+Baganator.API.RequestLayoutUpdate = function() LAYOUTS = LAYOUTS + 1 end
+Baganator.Skins = { AddFrame = function(kind, frame, tags) SKINNED[#SKINNED+1] = kind end }
+BTN.visible = true; SG_NS.RefreshBagTab()
+SG_NS.SetupBaganatorButton()
+""")
+check("Baganator: button registered in its bottom-left button row, skinned as an icon button", L.eval("#REGIONS") == 1 and L.eval("REGIONS[1].view") == "backpack" and L.eval("REGIONS[1].pos") == "bottom_left" and L.eval("SKINNED[1]") == "IconButton" and L.eval("LAYOUTS") >= 1)
+check("Baganator: tooltip says what it does", L.eval("SituationalGearBaganatorButton.tooltipHeader") == "Bonus gear")
+run('SG_NS.RefreshBagTab()')
+check("Baganator: the floating tab isn't used", L.eval("SituationalGearBagTab:IsShown()") is False)
+run(r"""
+BAGBTN1 = widget(); BAGBTN2 = widget()
+BADGE1 = BAGANATOR.onInit(BAGBTN1); BADGE2 = BAGANATOR.onInit(BAGBTN2)
+CLICK(SituationalGearBaganatorButton)
+BAGANATOR.onUpdate(BADGE1, { itemID = 18469 }); BAGANATOR.onUpdate(BADGE2, { itemID = 900022 })
+""")
+check("Baganator: click lights up bonus gear and dims the rest", L.eval("SG_NS.highlight") is True and L.eval("MK(BAGBTN1).edge:IsShown()") is True and L.eval("MK(BAGBTN2).dim:IsShown()") is True and not L.eval("MK(BAGBTN1).dim and MK(BAGBTN1).dim:IsShown()"))
+run('CLICK(SituationalGearBaganatorButton); BAGANATOR.onUpdate(BADGE1, { itemID = 18469 }); BAGANATOR.onUpdate(BADGE2, { itemID = 900022 })')
+check("Baganator: click again, back to normal", L.eval("SG_NS.highlight") is False and L.eval("MK(BAGBTN1).edge:IsShown()") is False and L.eval("MK(BAGBTN2).dim:IsShown()") is False)
+run('SG_NS.db.bagTab = false; SG_NS.RefreshBagTab()')
+check("Baganator: Display switch off hides the button", L.eval("SituationalGearBaganatorButton:IsShown()") is False)
+run('SG_NS.db.bagTab = true; SG_NS.RefreshBagTab()')
+
+# 13h. EllesmereUI Bags: an icon in its header row, highlight drawn through its overlay hook
+run(r"""
+EUI_HEADER = widget(); EUI_EDGE = widget(); EUI_SEARCH = widget()
+EUI_SEARCH.GetNumPoints = function() return 2 end
+EUI_SEARCH.GetPoint = function(self, i) if i == 2 then return "RIGHT", EUI_EDGE, "LEFT", -6, 0 end return "LEFT", EUI_HEADER, "TOPLEFT", 45, -39 end
+EUI_OVERLAYS = {}; EUI_SYNCS = 0
+EllesmereUI = { GetAccentColor = function() return 0.05, 0.82, 0.62 end, ShowWidgetTooltip = function(o, t) EUI_TIP = t end, HideWidgetTooltip = function() end }
+EUI_Bags = widget()
+EUI_Bags.RegisterItemOverlayIcon = function(name, fn) EUI_OVERLAYS[name] = fn end
+EUI_Bags._bagsBtn = widget(); EUI_Bags._bagsBtn.GetParent = function() return EUI_HEADER end
+EUI_Bags._searchBox = EUI_SEARCH
+EUI_Bags.SyncHeaderIcons = function(self) EUI_SYNCS = EUI_SYNCS + 1 end
+EUI_Bags.HookScript = function() end
+SG_NS.SetupEllesmereButton()
+""")
+check("EllesmereUI Bags: header icon made, placed left of its other icons, search box shortened to fit",
+      L.eval("SituationalGearEUIButton ~= nil") is True and L.eval("SituationalGearEUIButton.lastPoint[2] == EUI_EDGE") is True and L.eval("SituationalGearEUIButton.lastPoint[1]") == "RIGHT" and L.eval("EUI_SEARCH.lastPoint[2] == SituationalGearEUIButton") is True)
+check("EllesmereUI Bags: no Baganator button or floating tab", L.eval("SG_NS.SetupBaganatorButton() == nil") is True)
+run(r"""
+EUIBTN1 = widget(); EUIBTN1._textOverlay = widget()
+EUIBTN2 = widget(); EUIBTN2._textOverlay = widget()
+SG_NS.EUIPaint(EUIBTN1, { bag = 0, slot = 1, info = { itemID = 18469 } })
+SG_NS.EUIPaint(EUIBTN2, { bag = 0, slot = 2, info = { itemID = 900022 } })
+CLICK(SituationalGearEUIButton)
+""")
+M = "SG_NS._marks"
+check("EllesmereUI Bags: click lights up bonus gear and dims the rest, drawn on its text overlay",
+      L.eval("SG_NS.highlight") is True and L.eval(M + "[EUIBTN1._textOverlay].edge:IsShown()") is True and L.eval(M + "[EUIBTN2._textOverlay].dim:IsShown()") is True)
+check("EllesmereUI Bags: nothing stored on its item buttons", L.eval("rawget(EUIBTN1, 'sgEdge') == nil and rawget(EUIBTN1, 'sgDim') == nil and rawget(EUIBTN1, 'sgBadge') == nil") is True)
+run('CLICK(SituationalGearEUIButton)')
+check("EllesmereUI Bags: click again, back to normal", L.eval("SG_NS.highlight") is False and L.eval(M + "[EUIBTN1._textOverlay].edge:IsShown()") is False and L.eval(M + "[EUIBTN2._textOverlay].dim:IsShown()") is False)
+run('EUI_Bags = nil; EllesmereUI = nil')
+
+# 13i. atrocityEssentials bags: header icon from its own builder, highlight on its slot holders, bank docking
+run(r"""
+AE_HEADER = widget(); AE_WIN = widget(); AE_KEYRING = widget(); AE_BAGS = widget()
+AE_BG = { active = true, header = AE_HEADER, win = AE_WIN, keyringBtn = AE_KEYRING, bagsBtn = AE_BAGS, slots = {} }
+function AE_BG:Owns() return self.active end
+function AE_BG.IconButton(parent, tex, tip, onClick) local b = CreateFrame("Button"); b.tex = widget(); b:SetScript("OnClick", onClick); b.parent = parent; b.texture = tex; return b end
+function AE_BG:PaintSlot(rec) end
+function AE_BG:UpdateKeyringButton() end
+atrocityEssentials = { NS = { ResolveAccent = function() return 0.4, 0.7, 1 end }, GetModule = function(self, name) if name == "Bags" then return AE_BG end end }
+SG_NS.RefreshBagTab()
+""")
+check("atrocity bags: header icon made with its own builder, placed after its keyring icon", L.eval("AE_BG.header ~= nil") is True and L.eval("(function() for _, fr in ipairs(FRAMES) do if fr.parent == AE_HEADER and fr.texture and fr.texture:find('NIGHT') then AEB = fr; return true end end end)()") is True and L.eval("AEB.lastPoint[2] == AE_KEYRING") is True and L.eval("AEB.lastPoint[3]") == "RIGHT")
+check("atrocity bags: no floating tab", L.eval("SituationalGearBagTab:IsShown()") is False)
+run(r"""
+H1 = widget(); H2 = widget()
+AE_BG.slots[1] = { bag = 0, slot = 1, itemID = 18469 }; AE_BG.slots[2] = { bag = 0, slot = 2, itemID = 900022 }
+SG_NS.AEPaint(AE_BG, { si = 1, bag = 0, slot = 1, holder = H1, btn = widget() })
+SG_NS.AEPaint(AE_BG, { si = 2, bag = 0, slot = 2, holder = H2, btn = widget() })
+CLICK(AEB)
+""")
+check("atrocity bags: click lights up bonus gear and fades the whole slot of the rest (border too)", L.eval("SG_NS.highlight") is True and L.eval("MK(H1).edge:IsShown()") is True and L.eval("H2:GetAlpha()") == 0.25 and L.eval("H1:GetAlpha()") == 1 and not L.eval("MK(H2).dim and MK(H2).dim:IsShown()") and L.eval("AEB._on") is True)
+run('CLICK(AEB)')
+check("atrocity bags: click again, back to normal", L.eval("SG_NS.highlight") is False and L.eval("MK(H1).edge:IsShown()") is False and L.eval("H2:GetAlpha()") == 1)
+run(r"""
+AE_BankFrame = widget(); AE_BankFrame.IsVisible = function() return true end
+FIRE("BANKFRAME_OPENED"); RUN_TIMERS(); RUN_TIMERS()
+""")
+check("bank panel docks to atrocity's bank window", L.eval("SituationalGearBank.lastPoint[2] == AE_BankFrame") is True and L.eval("SituationalGearBank.lastPoint[3]") == "TOPRIGHT")
+run('FIRE("BANKFRAME_CLOSED"); AE_BankFrame = nil; AE_BG.active = false; atrocityEssentials = nil')
+
+# 13j. Gear sets tab on the character panel: a tab after the game's own, its page in place of the stats column
+run(r"""
+W.combat = false
+INV.items = {}; INV.equipped = {}; INV.bags = { [0] = {}, [1] = {} }; INV.bagsFull = false
+INV.items[12930] = { name = "Briarwood Reed", loc = "INVTYPE_TRINKET" }
+INV.items[12709] = { name = "Pip's Skinner", loc = "INVTYPE_WEAPON", tip = { "Equip: +30 Attack Power when fighting Beasts." } }
+INV.items[18469] = { name = "Royal Seal of Eldre'Thalas", loc = "INVTYPE_TRINKET" }
+INV.equipped[13] = 12930
+INV.bags[0] = { 12709, 18469 }
+SG_NS.char.bank = nil; SG_NS.char.sets = nil
+SG_NS.ScanInventory(); RUN_TIMERS()
+local function hookable(w) w.hooks = {}; w.HookScript = function(self, k, f) self.hooks[k] = f end; return w end
+AES_CALLS = {}
+atrocityEssentials = { NS = { Skins = {
+  Backdrop = function(f) AES_CALLS.backdrop = f; return widget() end,
+  ControlFill = function() AES_CALLS.fill = true end,
+  HeaderPlate = function(f) AES_CALLS.header = f; return widget() end,
+  palette = { hover = { 1, 1, 1, 0.1 } } } } }
+CharacterStatsPane = widget(); CharacterStatsPane.shown = true
+PaperDollFrame = hookable(widget())
+PaperDollFrame.EquipmentManagerPane = widget(); PaperDollFrame.EquipmentManagerPane.shown = false
+PaperDollFrame.TitleManagerPane = widget(); PaperDollFrame.TitleManagerPane.shown = false
+CharacterFrame = widget(); CharacterFrame.RightPaneHost = widget()
+PaperDollSidebarTabs = widget()
+PAPERDOLL_SIDEBARS = { { frame = "CharacterStatsPane" }, { frame = "PaperDollFrame.EquipmentManagerPane" }, { frame = "PaperDollFrame.TitleManagerPane" } }
+for i = 1, 3 do local t = hookable(widget()); t.GetSize = function() return 30, 32 end; t.checked = i == 1; _G["PaperDollSidebarTab" .. i] = t end
+function PaperDollFrame_SetSidebar(self, i)
+  for j, e in ipairs({ CharacterStatsPane, PaperDollFrame.EquipmentManagerPane, PaperDollFrame.TitleManagerPane }) do e.shown = (j == i) end
+  if HOOKS.PaperDollFrame_SetSidebar then HOOKS.PaperDollFrame_SetSidebar(self, i) end
+end
+function PaperDollFrame_UpdateSidebarTabs() end
+CharacterTrinket0Slot = widget(); CharacterTrinket1Slot = widget(); CharacterMainHandSlot = widget()
+SG_NS.SetupCharTab()
+CP = SituationalGearCharSets
+function CPROW(kind, test) local p = SG_NS._charPools[kind]; if not p then return nil end for i = 1, p.n do if not test or test(p[i]) then return p[i] end end end
+function CPKINDS() local out = {}; for _, l in ipairs(SG_NS._charLines()) do out[#out + 1] = l.kind end; return table.concat(out, ",") end
+""")
+check("character panel: Gear sets tab made after the game's third tab, same size", L.eval("SituationalGearCharTab ~= nil") is True and L.eval("SituationalGearCharTab.lastPoint[2] == PaperDollSidebarTab3") is True and L.eval("SituationalGearCharTab.lastPoint[3]") == "RIGHT")
+check("character panel: tab and header use atrocity's own skin", L.eval("AES_CALLS.backdrop == SituationalGearCharTab") is True and L.eval("AES_CALLS.fill") is True and L.eval("AES_CALLS.header ~= nil") is True)
+check("character panel: page hidden until the tab is clicked", L.eval("CP:IsShown()") is False)
+check("character panel: page has a solid background so the stats list can't show through", L.eval("CP.bg ~= nil and CP.bg ~= CP.Hide") is True)
+run("CLICK(SituationalGearCharTab)")
+check("tab click: our page shows, the stats pane hides, the game's tabs unselected",
+      L.eval("CP:IsShown()") is True and L.eval("CharacterStatsPane:IsShown()") is False and L.eval("PaperDollSidebarTab1:GetChecked()") is False and L.eval("SG_NS.charSets.active") is True)
+check("no sets yet: one line inviting a new set, Edit sets off", L.eval("CPKINDS()") == "empty" and L.eval("CP.right.usable") is False)
+run("CLICK(CP.left)")
+check("New set: Wearing and In your bags listed, worn bonus gear ticked", L.eval("CPKINDS()") == "sec,pick,sec,pick,pick" and L.eval("SG_NS.charSets.tick[12930]") is True and not L.eval("SG_NS.charSets.tick[18469]"), L.eval("CPKINDS()"))
+check("New set: Save stays off until the set has a name", L.eval("CP.right.usable") is False and L.eval("CP.right.text.text") == "Save set · 1 item", L.eval("CP.right.text.text"))
+run('CP.name:SetText("Daytime"); CP.name.scripts.OnTextChanged(CP.name)')
+check("New set: named, Save on", L.eval("CP.right.usable") is True)
+run("CLICK(CPROW('pick', function(r) return r.line.item.id == 18469 end))")
+check("New set: ticking the Royal Seal adds it to the count", L.eval("CP.right.text.text") == "Save set · 2 items" and L.eval("SG_NS.charSets.tick[18469]") is True, L.eval("CP.right.text.text"))
+run("CLICK(CP.right)")
+check("Save: the set made with its name and both items, back on the list", L.eval("#SG_NS.Sets()") == 1 and L.eval("SG_NS.Sets()[1].name") == "Daytime" and L.eval("#SG_NS.Sets()[1].items") == 2 and L.eval("SG_NS.charSets.view") == "list")
+check("list: the set says what's left to put on", L.eval("CPROW('set').status.text") == "1 to put on", L.eval("CPROW('set').status.text"))
+run("local r = CPROW('set'); r.scripts.OnEnter(r)")
+check("hovering a set marks its slots: worn in green, from bags in bronze",
+      L.eval("SG_NS._charMarks[13] and SG_NS._charMarks[13]:IsShown()") is True and L.eval("SG_NS._charMarks[14] and SG_NS._charMarks[14]:IsShown()") is True)
+run("local r = CPROW('set'); CLICK(r)")
+check("clicking a set opens its items with where they are", L.eval("CPKINDS()") == "set,item,item" and L.eval("CPROW('item', function(r) return r.line.item.id == 18469 end).tag.text") == "Bags", L.eval("CPKINDS()"))
+run("W.combat = true; CLICK(CPROW('set').equip); W.combat = false")
+check("Equip in combat: says it can't, changes nothing", L.eval("CPROW('set').status.text") == "Can't change gear in combat", L.eval("CPROW('set').status.text"))
+run("CLICK(CP.right)")
+check("Edit sets: name, items with remove, Add gear", L.eval("CPKINDS()") == "ehead,eitem,eitem,add" and L.eval("CPROW('ehead').box.text") == "Daytime", L.eval("CPKINDS()"))
+run("local b = CPROW('ehead').box; b:SetText('  Day runs '); b.scripts.OnEditFocusLost(b)")
+check("Edit sets: renaming saves the trimmed name", L.eval("SG_NS.Sets()[1].name") == "Day runs")
+run("local b = CPROW('ehead').box; b:SetText(''); b.scripts.OnEditFocusLost(b)")
+check("Edit sets: an empty name keeps the old one", L.eval("SG_NS.Sets()[1].name") == "Day runs" and L.eval("CPROW('ehead').box.text") == "Day runs")
+run("CLICK(CPROW('eitem', function(r) return r.line.item.id == 18469 end).x)")
+check("Edit sets: the remove cross takes the item out", L.eval("#SG_NS.Sets()[1].items") == 1 and L.eval("CPKINDS()") == "ehead,eitem,add", L.eval("CPKINDS()"))
+run("CLICK(CPROW('add'))")
+check("Add gear: picker opens on Bags, only gear not in the set", L.eval("CPKINDS()") == "ehead,eitem,add,segs,pick,pick,padd" and L.eval("SG_NS.charSets.apTab") == "bags" and L.eval("CPROW('padd').go.usable") is False, L.eval("CPKINDS()"))
+run("CLICK(CPROW('pick', function(r) return r.line.item.id == 12709 end)); CLICK(CPROW('padd').go)")
+check("Add gear: ticked item added, picker closed", L.eval("#SG_NS.Sets()[1].items") == 2 and L.eval("SG_NS.Sets()[1].items[2].id") == 12709 and L.eval("SG_NS.charSets.apSet") is None)
+run("CLICK(CPROW('ehead').del)")
+check("Delete asks once more first", L.eval("#SG_NS.Sets()") == 1 and L.eval("CPROW('ehead').del.text.text") == "Delete?")
+run("RUN_TIMERS()")
+check("...and forgets after a few seconds", L.eval("CPROW('ehead').del.text.text") == "Delete")
+run("CLICK(CPROW('ehead').del); CLICK(CPROW('ehead').del)")
+check("Delete clicked twice: the set is gone", L.eval("#SG_NS.Sets()") == 0)
+run("CLICK(CP.done)")
+check("Done: back to the list", L.eval("SG_NS.charSets.view") == "list")
+run("PaperDollSidebarTab2.hooks.OnClick(PaperDollSidebarTab2); PaperDollFrame_SetSidebar(PaperDollFrame, 2); RUN_TIMERS()")
+check("clicking a game tab: our page hides, the game's page shows", L.eval("CP:IsShown()") is False and L.eval("SG_NS.charSets.active") is False and L.eval("PaperDollFrame.EquipmentManagerPane:IsShown()") is True)
+run("CLICK(SituationalGearCharTab); PaperDollFrame.hooks.OnHide(PaperDollFrame)")
+check("closing the panel puts back the page that was open", L.eval("CP:IsShown()") is False and L.eval("PaperDollFrame.EquipmentManagerPane:IsShown()") is True and L.eval("CharacterStatsPane:IsShown()") is False)
+run("SG_NS.db.charTab = false; SG_NS.SetupCharTab()")
+check("Display switch off hides the tab", L.eval("SituationalGearCharTab:IsShown()") is False)
+run("SG_NS.db.charTab = true; SG_NS.SetupCharTab(); atrocityEssentials = nil")
+check("...and on brings it back", L.eval("SituationalGearCharTab:IsShown()") is True)
+
+# 13e. Raid bosses: the game hides the type, UnitIsBossMob says "boss". SG puts the hidden type into picture
+# file names (only <kind><T>-<T> files exist), so the banner, the green button and the list marks only draw
+# on a match. Potions: a bar of the game's own item buttons, and the potion to drink named at the pull.
+RAID_FILES = sorted(p.stem for p in (ADDON / "Media" / "Raid").glob("*.tga"))
+run("RAID_FILES = {" + ", ".join(f'["{n}"] = true' for n in RAID_FILES) + "}")
+run(r"""
+SG_NS:HidePopup(true, true); SG_NS.char.swappedOut = nil; SG_NS.char.autoSwap = nil; SG_NS.char.held = nil
+SG_NS.db.popupOff = false; SG_NS.db.raidBoss = "ask"; SG_NS.db.pullPotions = true; SG_NS.db.putBack = true; wipe(SG_NS.swap.dismissed); SG_NS.raid.quiet = false
+W.class = "PALADIN"; W.combat = false
+INV.items[12709] = { name = "Pip's Skinner", loc = "INVTYPE_WEAPON", tip = { "One-Hand", "37 - 70 Damage", "(41.2 damage per second)", "Equip: +20 Attack Power.", "Equip: +30 Attack Power when fighting Beasts." } }
+INV.items[910002] = { name = "Test Okay Sword", loc = "INVTYPE_WEAPON", tip = { "One-Hand", "(42.0 damage per second)", "+10 Strength" } }
+INV.items[910004] = { name = "Test Spell Trinket A", loc = "INVTYPE_TRINKET", tip = { "Equip: Increases damage and healing done by magical spells and effects by up to 10." } }
+INV.items[910005] = { name = "Test Spell Trinket B", loc = "INVTYPE_TRINKET", tip = { "Equip: Increases damage and healing done by magical spells and effects by up to 12." } }
+INV.items[22268] = { name = "Draconic Infused Emblem", loc = "INVTYPE_TRINKET", tip = { "Unique", "+15 Fire Resistance", "Chance on hit: Increases spell damage and healing done by up to 35 for 10 sec. This spell damage increase is doubled against Dragonkin." } }
+INV.bagsFull = false; EQUIP_REFUSE = false; CURSOR = false
+-- slaying potions: 3 Beast, 1 Elemental
+INV.counts = { [250955] = 3, [250954] = 1 }
+C_Item.GetItemCount = function(id) return INV.counts[id] or 0 end
+COOLDOWNS = {}
+C_Container.GetItemCooldown = function(id) local c = COOLDOWNS[id]; if c then return c[1], c[2], 1 end return 0, 0, 1 end
+SETUP("PALADIN", { [16] = 910002, [13] = 910004, [14] = 910005 }, { 12709, 22268 })
+W.zone = "Test Raid"; W.sub = ""; W.map = 2981; W.inst = true; W.itype = "raid"; W.secretIdentity = true
+W.target = nil; FIRE("ZONE_CHANGED_NEW_AREA"); FIRE("PLAYER_TARGET_CHANGED"); RUN_TIMERS(); RUN_TIMERS()
+function RAIDBOSS() W.target = { name = "Bandalar", hostile = true, tname = "Humanoid", tid = 7, cls = "elite", boss = true, guid = "x" }; FIRE("PLAYER_TARGET_CHANGED"); RUN_TIMERS(); RUN_TIMERS() end
+function RAIDTRASH() W.target = { name = "Trash", hostile = true, tname = "Humanoid", tid = 7, cls = "elite", guid = "x" }; FIRE("PLAYER_TARGET_CHANGED"); RUN_TIMERS(); RUN_TIMERS() end
+function RAIDUP() return SG_NS:RaidPickShown() end
+BTN = SituationalGearRaidButton
+BANNER = function() return SituationalGearRaidBanner end
+LIST = function() return SituationalGearPickList end
+POT = function(id) return _G["SituationalGearPotion" .. id] end
+-- what the game would draw: a picture string shows only if its file exists once the type is filled in
+function DRAWS(fs, realType)
+  if not fs or not fs.fmt then return false end
+  local v = fs.fmtArg
+  if rawequal(v, SECRET) then v = realType end
+  local name = string.format(fs.fmt:match("Raid\\([^:]+):"), v)
+  return RAID_FILES[name] == true
+end
+-- the pictures in a table of font strings that would draw for a boss of this type, e.g. "g1,p4"
+function DRAWN(pics, realType)
+  local t = {}
+  for k, fs in pairs(pics or {}) do if DRAWS(fs, realType) then t[#t + 1] = tostring(k) end end
+  table.sort(t)
+  return table.concat(t, ",")
+end
+function SET(pics) local t = {}; for k, fs in pairs(pics or {}) do if fs.fmt then t[#t + 1] = tostring(k) end end; table.sort(t); return table.concat(t, ",") end
+function ROWS()
+  local t = {}
+  for _, r in ipairs(LIST() and LIST().rows or {}) do
+    if r.shown and r.entry then t[#t + 1] = (r.entry.row and r.entry.row.label .. (r.entry.row.worn and "(worn)" or "") or ("potion" .. r.entry.pot.id)) end
+  end
+  return table.concat(t, ",")
+end
+-- true if a hidden value got stored anywhere in t
+function HASSECRET(t, seen)
+  seen = seen or {}
+  if rawequal(t, SECRET) then return true end
+  if type(t) ~= "table" or seen[t] then return false end
+  seen[t] = true
+  for k, v in pairs(t) do if HASSECRET(k, seen) or HASSECRET(v, seen) then return true end end
+  return false
+end
+-- the game's rule: item buttons (and what they're anchored to) can't be shown, hidden or moved in combat
+BLOCKED = {}
+function GUARD(fr, label)
+  if not fr or fr.guarded then return end
+  fr.guarded = true
+  for _, m in ipairs({ "Show", "Hide", "SetShown", "SetPoint", "ClearAllPoints", "SetAttribute" }) do
+    local orig = fr[m]
+    fr[m] = function(self, ...) if W.combat then BLOCKED[#BLOCKED + 1] = label .. ":" .. m end return orig(self, ...) end
+  end
+end
+GUARD(BTN, "button")
+""")
+def raidup(): return bool(L.eval("RAIDUP()"))
+def guard_bar(): run('GUARD(POT(250955), "beast potion"); GUARD(POT(250954), "elemental potion"); GUARD(POT(9224), "demon potion"); GUARD(LIST(), "list")')
+
+check("in a raid with bonus gear and potions: the raid button shows", L.eval("BTN:IsShown()") is True)
+check("potion bar: your two slaying potions, as the game's item buttons",
+      L.eval("POT(250955) and POT(250955):IsShown()") is True and L.eval("POT(250954) and POT(250954):IsShown()") is True
+      and L.eval("POT(9224) == nil") is True and L.eval("POT(250955).template") == "SecureActionButtonTemplate"
+      and L.eval("POT(250955).attrs.type") == "item" and L.eval("POT(250955).attrs.item") == "item:250955")
+check("...with counts", L.eval("POT(250955).count.text") == "3" and L.eval("POT(250954).count.text") == "")
+guard_bar()
+run('RAIDTRASH()')
+check("raid trash (UnitIsBossMob false): no banner, the button stays dim", not raidup() and L.eval("SET(BTN.lit)") == "")
+run('SOUNDS = {}; SG_NS.db.sound = true; RAIDBOSS()')
+check("raid boss: the banner is up in the alert's spot", raidup() and L.eval("SG_NS.ctx.target.boss") is True)
+check("banner: one picture per type you carry (Beast: gear and potion, Dragonkin: gear, Elemental: potion)", L.eval("SET(BANNER().pics)") == "b1,g2,p4", L.eval("SET(BANNER().pics)"))
+check("...each gets the game's hidden type, which SG never sees", L.eval("rawequal(BANNER().pics.b1.fmtArg, SECRET)") is True)
+check("a Humanoid boss: none of them draws (no file for it)", L.eval("DRAWN(BANNER().pics, 7)") == "", L.eval("DRAWN(BANNER().pics, 7)"))
+check("a Beast boss: only the Beast banner draws", L.eval("DRAWN(BANNER().pics, 1)") == "b1")
+check("an Elemental boss: the potion banner", L.eval("DRAWN(BANNER().pics, 4)") == "p4")
+check("the button lights the same way", L.eval("SET(BTN.lit)") == "1,2,4" and L.eval("DRAWN(BTN.lit, 2)") == "2" and L.eval("DRAWN(BTN.lit, 7)") == "")
+check("no sound (SG can't know whether it matched)", L.eval("#SOUNDS") == 0)
+run('SG_NS.db.sound = false')
+check("hidden values are never stored (raid state, context, saved data)",
+      not L.eval("HASSECRET(SG_NS.raid)") and not L.eval("HASSECRET(SG_NS.ctx)") and not L.eval("HASSECRET(SG_NS.char)") and not L.eval("HASSECRET(SG_NS.db)"))
+run('SG_NS:CheckPrompt()')
+check("the normal alert's 'nothing to suggest' doesn't close the banner", raidup())
+run('CLICK(BTN)')
+check("click the button: the list opens", L.eval("LIST():IsShown()") is True)
+check("list: per creature type your gear, then your potion", L.eval("ROWS()") == "Beast,potion250955,Dragonkin,potion250954", L.eval("ROWS()"))
+r = lambda i, k: L.eval(f"LIST().rows[{i}].{k}.text")
+check("gear row: item, 'Type · bonus', slot", r(1, "name") == "Pip's Skinner" and r(1, "sub").startswith("Beast · +") and r(1, "right") == "Main hand", (r(1, "name"), r(1, "sub"), r(1, "right")))
+check("potion row: name, bonus, count", r(2, "name") == "Potion of Beast Slaying" and r(2, "sub") == "Beast · +180 attack power · potion" and r(2, "right") == "x3", (r(2, "sub"), r(2, "right")))
+check("rows are marked by picture: on a Dragonkin boss only the Dragonkin row",
+      L.eval("DRAWS(LIST().rows[3].mark, 2) and not DRAWS(LIST().rows[1].mark, 2) and not DRAWS(LIST().rows[4].mark, 2)") is True)
+n0 = len(L.eval("EQUIPS"))
+run('CLICK(LIST().rows[2])')
+check("clicking a potion row equips nothing (drink it from the bar)", len(L.eval("EQUIPS")) == n0)
+run('CLICK(BTN)')
+check("click again closes the list", L.eval("LIST():IsShown()") is False)
+run('CLICK(BTN); CLICK(LIST().rows[1])')
+check("while the swap is checked, the item is already held (no put-back can sneak in)",
+      L.eval("SG_NS.char.held[16] and SG_NS.char.held[16].pending") is True)
+run('EQUIP_EVENTS()')
+check("clicking the Beast row equips it", L.eval("INV.equipped[16]") == 12709)
+check("...a note in the alert's spot says what went on and what came off",
+      pop() and L.eval("SituationalGearPopup.name.text") == "Pip's Skinner" and L.eval("SituationalGearPopup.sub.text") == "Swapped in for Beast"
+      and L.eval("SituationalGearPopup.subTail.text") == "Took off Test Okay Sword",
+      (L.eval("SituationalGearPopup.sub.text"), L.eval("SituationalGearPopup.subTail.text")))
+check("...the list and banner are gone", L.eval("LIST():IsShown()") is False and not raidup())
+check("...and it's held for this raid", L.eval("SG_NS.char.held[16].id") == 12709 and L.eval("SG_NS.char.held[16].pending") is None and L.eval("SG_NS.char.held[16].map") == 2981)
+run('SG_NS:HidePopup(true, true)')
+run('RAIDTRASH()')
+check("next target: no 'put your usual weapon back' while held in the raid",
+      not pop() and L.eval("INV.equipped[16]") == 12709 and not any(r.slot == 16 for r in L.eval("SG_NS.recs.list").values()))
+run('SG_NS.char.autoSwap = true; wipe(SG_NS.swap.dismissed); SG_NS.RefreshRecommendation("t"); SG_NS:CheckPrompt(); EQUIP_EVENTS(); SG_NS.char.autoSwap = nil; SG_NS:HidePopup(true, true)')
+check("...not in Swap mode either", L.eval("INV.equipped[16]") == 12709)
+run('RAIDBOSS()')
+check("after a pick: no banner until the boss fight ends", not raidup())
+check("...but the button still lights", L.eval("SET(BTN.lit)") == "1,2,4")
+run('FIRE("ENCOUNTER_END", 1, "x", 1, 20, 0); RUN_TIMERS()')
+run('CLICK(BTN)')
+check("ENCOUNTER_END: the banner is back, the Beast pick shows as worn", raidup() and L.eval("ROWS()") == "Beast(worn),potion250955,Dragonkin,potion250954", L.eval("ROWS()"))
+check("worn row: green Equipped", r(1, "right") == "Equipped")
+n0 = len(L.eval("EQUIPS"))
+run('CLICK(LIST().rows[1]); RUN_TIMERS()')
+check("...clicking it equips nothing", len(L.eval("EQUIPS")) == n0)
+run('CLICK(BTN)')
+run('BTN.scripts.OnClick(BTN, "RightButton")')
+check("right-click the button: banner gone for this fight", not raidup() and L.eval("SG_NS.raid.quiet") is True)
+run('RAIDTRASH(); RAIDBOSS()')
+check("...stays away", not raidup())
+run('FIRE("ENCOUNTER_END", 1, "x", 1, 20, 1); RUN_TIMERS()')
+check("...and comes back after the fight", raidup())
+run('CLICK(BANNER().close)')
+check("the banner's x does the same", not raidup() and L.eval("SG_NS.raid.quiet") is True)
+run('SG_NS.raid.quiet = false; SG_NS:CheckRaidPick(); CLICK(BTN)')
+check("(banner and list up)", raidup() and L.eval("LIST():IsShown()") is True)
+# combat: the last moment before it tidies up; after that, only pictures, counts and glow change
+run('GUARD(LIST(), "list"); W.combat = true; BTN:Show(); W.combat = false')
+check("(the combat guard catches a Show in combat)", L.eval("#BLOCKED") == 1)
+run('BLOCKED = {}; FIRE("PLAYER_REGEN_DISABLED"); W.combat = true; FIRE("PLAYER_TARGET_CHANGED"); RUN_TIMERS(); RUN_TIMERS()')
+check("combat: banner and list gone, the button dim", not raidup() and L.eval("LIST():IsShown()") is False and L.eval("SET(BTN.lit)") == "")
+check("...the button and bar stay where they are", L.eval("BTN:IsShown()") is True and L.eval("POT(250955):IsShown()") is True)
+run('INV.counts[250955] = 0; FIRE("BAG_UPDATE_DELAYED"); RUN_TIMERS(); RUN_TIMERS()')
+check("drank your last Beast potion in combat: count 0, greyed, left in place", L.eval("POT(250955).count.text") == "0" and L.eval("POT(250955):IsShown()") is True)
+check("nothing was shown, hidden or moved in combat", L.eval("#BLOCKED") == 0, list(L.eval("BLOCKED").values()))
+run('W.combat = false; FIRE("PLAYER_REGEN_ENABLED"); RUN_TIMERS(); RUN_TIMERS()')
+check("after combat: the empty potion leaves the bar, the banner is back", L.eval("POT(250955):IsShown()") is False and L.eval("POT(250954):IsShown()") is True and raidup())
+check("...and Beast is now gear only", L.eval("SET(BANNER().pics)") == "g1,g2,p4" and L.eval("SET(BTN.lit)") == "1,2,4")
+run('INV.counts[250955] = 3; FIRE("BAG_UPDATE_DELAYED"); RUN_TIMERS(); RUN_TIMERS()')
+check("(bought more: back on the bar, and the banner says gear and a potion again)", L.eval("POT(250955):IsShown()") is True and L.eval("SET(BANNER().pics)") == "b1,g2,p4")
+# a normal alert (or note) goes first
+run('SG_NS:TestAlert(); FLUSH_MOTION()')
+check("a normal alert replaces the banner", pop() and not raidup() and L.eval("SituationalGearPopup.test") is True)
+run('FIRE("PLAYER_TARGET_CHANGED"); RUN_TIMERS(); RUN_TIMERS()')
+check("...and the banner waits while it's up", not raidup())
+run('SG_NS:HidePopup(true); FLUSH_MOTION(); RUN_TIMERS()')
+check("...then comes back when it's gone", raidup())
+# held slots are skipped by normal suggestions; the other ring/trinket is used
+run('SG_NS:HidePopup(true, true); SG_NS.raid.quiet = true; W.secretIdentity = false; INV.equipped[16] = 910002; INV.bags[0] = { 12709, 22268 }; EQUIP_EVENTS()')
+run('W.target = { name = "Raptor", hostile = true, tname = "Beast", tid = 1, cls = "elite", guid = "Creature-0-1-1-1-3300-AB" }; FIRE("PLAYER_TARGET_CHANGED"); RUN_TIMERS()')
+check("(type visible: Pip's Skinner offered for the main hand)", "16=12709" in best()[0], best())
+run('SG_NS.char.held = { [16] = { id = 910002, map = 2981 } }')
+check("main hand held for a raid boss: not offered", "16=" not in best()[0], best())
+run('SG_NS.char.held = { [13] = { id = 910004, map = 2981 } }; W.target = { name = "Drake", hostile = true, tname = "Dragonkin", tid = 2, cls = "elite", guid = "x" }; FIRE("PLAYER_TARGET_CHANGED"); RUN_TIMERS()')
+check("top trinket held: the Emblem goes to the bottom trinket", best()[0] == "14=22268", best())
+run('SG_NS.char.held = { [13] = { id = 910004, map = 2981 }, [14] = { id = 910005, map = 2981 } }')
+check("both trinkets held: no trinket offered", best()[0] == "", best())
+run('SG_NS.char.held = { [13] = { id = 910004, map = 2981 } }; SG_NS:SetReplaceSlot("TRINKET", 1)')
+check("top trinket held and you chose 'always take off the top one': the bottom one is left alone", best()[0] == "", best())
+run('SG_NS:SetReplaceSlot("TRINKET", nil)')
+run('INV.items[910020] = { name = "Test Raptor Greatsword", loc = "INVTYPE_2HWEAPON", tip = { "Two-Hand", "(50.0 damage per second)", "Equip: +60 Attack Power when fighting Beasts." } }')
+run('INV.items[910021] = { name = "Test Shield", loc = "INVTYPE_SHIELD", tip = { "Shield", "500 Armor" } }')
+run('SG_NS.char.held = nil; SETUP("PALADIN", { [16] = 910002, [17] = 910021, [13] = 910004, [14] = 910005 }, { 910020 })')
+run('W.target = { name = "Raptor", hostile = true, tname = "Beast", tid = 1, cls = "elite", guid = "Creature-0-1-1-1-3300-AB" }; FIRE("PLAYER_TARGET_CHANGED"); RUN_TIMERS()')
+check("(a beast two-hander is offered for the main hand)", best()[0] == "16=910020", best())
+run('SG_NS.char.held = { [17] = { id = 910021, map = 2981 } }')
+check("off hand held for a raid boss: no two-hander that would push it into your bags", best()[0] == "", best())
+run('SG_NS.char.held = nil; SETUP("PALADIN", { [16] = 910002, [13] = 910004, [14] = 910005 }, { 12709, 22268 })')
+# one boss to another, dead bosses; leaving the raid lets go and your usual weapon is offered back
+run('SG_NS.char.held = nil; W.secretIdentity = true; SG_NS.raid.quiet = false')
+run('SHOWN = 0; local s = SG_NS.ShowRaidPick; SG_NS.ShowRaidPick = function(...) SHOWN = SHOWN + 1; return s(...) end')
+run('INV.equipped[16] = 910002; INV.bags[0] = { 12709, 22268 }; EQUIP_EVENTS(); SG_NS:HidePopup(true, true); SG_NS.raid.quiet = false; RAIDBOSS()')
+run('SHOWN = 0; W.target = { name = "Second Boss", hostile = true, tname = "Undead", tid = 6, cls = "elite", boss = true, guid = "y" }; FIRE("PLAYER_TARGET_CHANGED"); RUN_TIMERS()')
+check("one boss straight to another: the pictures are filled in again for the new boss", raidup() and L.eval("SHOWN") >= 1, L.eval("SHOWN"))
+run('W.target.dead = true; FIRE("PLAYER_TARGET_CHANGED"); RUN_TIMERS()')
+check("dead boss (after a kill): no banner, button dim", not raidup() and L.eval("SET(BTN.lit)") == "")
+run('W.target.dead = nil; W.dead = true; FIRE("PLAYER_TARGET_CHANGED"); RUN_TIMERS()')
+check("you're dead (after a wipe): no banner", not raidup())
+run('W.dead = nil; RAIDBOSS()')
+run('CLICK(BTN); CLICK(LIST().rows[1]); EQUIP_EVENTS(); RUN_TIMERS(); SG_NS:HidePopup(true, true)')
+check("(picked Pip's Skinner again)", L.eval("INV.equipped[16]") == 12709 and L.eval("SG_NS.char.held[16] ~= nil"))
+run('W.secretIdentity = false; W.target = nil; W.inst = false; W.itype = "none"; W.map = 1; W.zone = "Orgrimmar"; FIRE("ZONE_CHANGED_NEW_AREA"); FIRE("PLAYER_TARGET_CHANGED"); RUN_TIMERS(); RUN_TIMERS()')
+check("left the raid: hold released, your usual weapon offered back",
+      L.eval("SG_NS.char.held[16]") is None and pop() and L.eval("SG_NS.recs.list[1].item.id") == 910002 and L.eval("SG_NS.recs.list[1].slot") == 16)
+check("...the raid button and potion bar are gone", L.eval("BTN:IsShown()") is False and L.eval("POT(250955):IsShown()") is False)
+run('CLICK(SituationalGearPopup.swap); EQUIP_EVENTS(); RUN_TIMERS(); FLUSH_MOTION()')
+check("...and it goes back on", L.eval("INV.equipped[16]") == 910002)
+# dungeons, the settings, the API missing
+run('W.secretIdentity = true; W.zone = "Ragefire Chasm"; W.map = 389; W.inst = true; W.itype = "party"; FIRE("ZONE_CHANGED_NEW_AREA"); RAIDBOSS()')
+check("dungeons: never (bosses look like trash there)", not raidup() and L.eval("BTN:IsShown()") is False)
+run('W.zone = "Test Raid"; W.map = 2981; W.itype = "raid"; FIRE("ZONE_CHANGED_NEW_AREA"); RAIDBOSS()')
+check("(back in the raid: shows)", raidup() and L.eval("BTN:IsShown()") is True)
+run('SG_NS.db.raidBoss = "off"; SG_NS:CheckRaidPick()')
+check("Raid bosses Off: no banner, no light", not raidup() and L.eval("SET(BTN.lit)") == "")
+check("...the button stays for the potion bar", L.eval("BTN:IsShown()") is True and L.eval("POT(250955):IsShown()") is True)
+run('RAIDTRASH(); RAIDBOSS()')
+check("...and the banner stays off", not raidup())
+run('SG_NS._optionsUI.select("alerts"); SG_NS:RefreshOptions()')
+check("Alerts page: the Potions at the pull switch, on", L.eval("SG_NS._optionsUI.pullPotions:GetChecked()") is True)
+run('CLICK(SG_NS._optionsUI.pullPotions)')
+check("switched off: no potion bar, and with Raid bosses off no button either",
+      L.eval("SG_NS.db.pullPotions") is False and L.eval("POT(250955):IsShown()") is False and L.eval("BTN:IsShown()") is False)
+run('SG_NS.db.raidBoss = "ask"; SG_NS:CheckRaidPick()')
+check("Raid bosses back on, potions off: the button without a bar", raidup() and L.eval("BTN:IsShown()") is True and L.eval("POT(250955):IsShown()") is False)
+run('local ub = UnitIsBossMob; UnitIsBossMob = nil; RAIDTRASH(); RAIDBOSS(); UnitIsBossMob = ub')
+check("game without UnitIsBossMob: no banner, no error", not raidup())
+run('CLICK(SG_NS._optionsUI.pullPotions); W.target = nil; FIRE("PLAYER_TARGET_CHANGED"); RUN_TIMERS(); RUN_TIMERS()')
+check("(potions back on)", L.eval("SG_NS.db.pullPotions") is True and L.eval("POT(250955):IsShown()") is True)
+# at the pull: the game names the encounter, so the potion is known
+run('BLOCKED = {}; FIRE("PLAYER_REGEN_DISABLED"); W.combat = true; FIRE("ENCOUNTER_START", 3338, "Old Gloomlurker", 14, 20); RUN_TIMERS()')
+P = "SituationalGearPullPrompt"
+check("pull, Elemental boss: the alert spot names the potion", L.eval(f"{P}:IsShown()") is True
+      and L.eval(f"{P}.name.fmt") == "%s pulled" and L.eval(f"{P}.name.fmtArg") == "Old Gloomlurker"
+      and L.eval(f"{P}.sub.text") == "Elemental boss · Potion of Elemental Purging" and L.eval(f"{P}.tail.text") == "Click it on your SG potion bar",
+      (L.eval(f"{P}.sub.text"), L.eval(f"{P}.tail.text")))
+check("...and it glows on the bar", L.eval("POT(250954).glowing") is True and L.eval("POT(250955).glowing") is False)
+check("...without showing, hiding or moving anything that's locked in combat", L.eval("#BLOCKED") == 0, list(L.eval("BLOCKED").values()))
+run(f'COOLDOWNS[250954] = {{ NOW - 10, 120 }}; {P}.scripts.OnUpdate({P}, 0.3)')
+check("potions on cooldown (from before the pull): it says how long", L.eval(f"{P}:IsShown()") is True and L.eval(f"{P}.tail.text") == "Potions on cooldown, 1:50 left", L.eval(f"{P}.tail.text"))
+run(f'COOLDOWNS[250954] = {{ NOW, 120 }}; {P}.scripts.OnUpdate({P}, 0.3)')
+check("drunk: it goes away and the glow stops", L.eval(f"{P}:IsShown()") is False and L.eval("POT(250954).glowing") is False)
+run(f'COOLDOWNS = {{}}; FIRE("ENCOUNTER_START", 3338, SECRET, 14, 20)')
+check("a hidden encounter name goes straight into the text", L.eval(f"{P}:IsShown()") is True and L.eval(f"rawequal({P}.name.fmtArg, SECRET)") is True)
+run(f'{P}.scripts.OnUpdate({P}, 25)')
+check("it leaves on its own after a while", L.eval(f"{P}:IsShown()") is False)
+run('FIRE("ENCOUNTER_START", 3338, "Old Gloomlurker", 14, 20); FIRE("ENCOUNTER_END", 3338, "Old Gloomlurker", 14, 20, 0)')
+check("...or when the fight ends", L.eval(f"{P}:IsShown()") is False)
+run('FIRE("ENCOUNTER_START", 3337, "Bandalar, Summit Guardian", 14, 20)')
+check("Humanoid boss (no slaying potion for it): nothing", L.eval(f"{P}:IsShown()") is False)
+run('SG_NS.db.pullPotions = false; FIRE("ENCOUNTER_START", 3338, "Old Gloomlurker", 14, 20)')
+check("Potions at the pull off: nothing", L.eval(f"{P}:IsShown()") is False)
+run('SG_NS.db.pullPotions = true; INV.counts[250954] = 0; FIRE("ENCOUNTER_START", 3338, "Old Gloomlurker", 14, 20)')
+check("no potion for it in your bags: nothing", L.eval(f"{P}:IsShown()") is False)
+check("(still nothing moved in combat)", L.eval("#BLOCKED") == 0, list(L.eval("BLOCKED").values()))
+run('INV.counts[250954] = 1; W.combat = false; FIRE("PLAYER_REGEN_ENABLED"); RUN_TIMERS(); RUN_TIMERS()')
+G.SlashCmdList.SITUATIONALGEAR("test pull")
+check("/sg test pull shows it with your first potion", L.eval(f"{P}:IsShown()") is True and L.eval(f"{P}.sub.text") == "Beast boss · Potion of Beast Slaying" and L.eval("POT(250955).glowing") is True)
+run(f'CLICK({P}.later)')
+check("...the x closes it", L.eval(f"{P}:IsShown()") is False and L.eval("POT(250955).glowing") is False)
+# /sg test raid: works anywhere, equips nothing
+run('W.target = nil; FIRE("PLAYER_TARGET_CHANGED"); RUN_TIMERS(); RUN_TIMERS()')
+n0 = len(L.eval("EQUIPS"))
+G.SlashCmdList.SITUATIONALGEAR("test raid")
+check("/sg test raid: button lit and banner up as on a boss of your first type (a plain ID)",
+      raidup() and L.eval("SG_NS:RaidPickTest()") is True and L.eval("BANNER().pics.b1.fmtArg") == 1
+      and L.eval("DRAWN(BANNER().pics, 1)") == "b1" and L.eval("DRAWN(BTN.lit, 1)") == "1")
+run('FIRE("PLAYER_TARGET_CHANGED"); RUN_TIMERS()')
+check("...stays up when nothing is targeted", raidup())
+run('CLICK(BTN); CLICK(LIST().rows[1])')
+check("...picking shows the note and equips nothing", len(L.eval("EQUIPS")) == n0 and pop() and L.eval("SituationalGearPopup.sub.text") == "Swapped in for Beast" and L.eval("SG_NS:RaidPickTest()") is False)
+run('SG_NS:HidePopup(true, true)')
+G.SlashCmdList.SITUATIONALGEAR("test raid")
+run('BTN.scripts.OnClick(BTN, "RightButton")')
+check("closing the test doesn't make the real banner quiet", not raidup() and L.eval("SG_NS.raid.quiet") is False)
+run('W.zone = "Orgrimmar"; W.map = 1; W.inst = false; W.itype = "none"; FIRE("ZONE_CHANGED_NEW_AREA"); RUN_TIMERS(); RUN_TIMERS()')
+G.SlashCmdList.SITUATIONALGEAR("test raid")
+check("outside raids the test shows the button too", raidup() and L.eval("BTN:IsShown()") is True)
+run('FIRE("PLAYER_REGEN_DISABLED"); RUN_TIMERS()')
+check("...and combat ends the test, the button goes", not raidup() and L.eval("BTN:IsShown()") is False and L.eval("SG_NS:RaidPickTest()") is False)
+run('SG_NS.char.held = nil; SG_NS.raid.quiet = false; SG_NS.db.sound = false')
+
 # 14. commands don't error
-for c in ["", "help", "move", "move", "lock", "options", "ctx", "debug", "groups", "about", "bosses", "dungeon", "items", "best", "role", "slot", "slot trinket", "slot ring 9", "slot ring auto", "auto", "popup", "ignore", "unignore nothing", "debug"]:
+for c in ["", "help", "move", "move", "lock", "options", "ctx", "debug", "groups", "about", "bosses", "dungeon", "items", "best", "role", "slot", "slot trinket", "slot ring 9", "slot ring auto", "auto", "popup", "ignore", "unignore nothing", "sets", "debug"]:
     G.SlashCmdList.SITUATIONALGEAR(c)
 errs = [l for l in G.OUT.values() if "error" in l.lower()]
 check("no errors printed by event handlers or commands", not errs, errs)

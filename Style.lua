@@ -70,9 +70,11 @@ local function applyFont(fs)
 end
 
 -- S.Text(parent, size, color, hud) -> FontString. hud = drawn over the game world (outlined).
+-- SG's type: 16 titles and item names, 14 body, 13 meta. Nothing below 12.
+S.MIN_TEXT = 12
 function S.Text(parent, size, color, hud, layer)
   local fs = parent:CreateFontString(nil, layer or "OVERLAY")
-  fontStrings[fs] = { size = size, hud = hud }
+  fontStrings[fs] = { size = math.max(size or 14, S.MIN_TEXT), hud = hud }
   applyFont(fs)
   fs:SetJustifyH("LEFT")
   fs:SetWordWrap(false)
@@ -80,6 +82,34 @@ function S.Text(parent, size, color, hud, layer)
   fs:SetTextColor(c[1], c[2], c[3], c[4] or 1)
   return fs
 end
+
+------------------------------------------------------------------ size (Display > Size)
+-- Everything SG draws can be drawn larger: 100, 115 or 130 %. Frames that follow it are registered here; the
+-- frames you can move (Mover.lua) keep their spot on screen when it changes. Not in combat: the raid button's
+-- potion bar is made of the game's item buttons, which can't change size then.
+S.SIZES = { 100, 115, 130 }
+local scaled = {}
+function S.Scale()
+  local v = SG.db and tonumber(SG.db.size) or 100
+  for _, n in ipairs(S.SIZES) do if v == n then return n / 100 end end
+  return 1
+end
+function S.Scaled(frame)
+  scaled[frame] = true
+  frame:SetScale(S.Scale())
+  return frame
+end
+-- returns false when it has to wait for combat to end
+function S.ApplyScale()
+  if InCombatLockdown() then S.scalePending = true; return false end
+  S.scalePending = nil
+  local s = S.Scale()
+  for fr in pairs(scaled) do fr:SetScale(s) end
+  if SG.Mover and SG.Mover.RestoreAll then SG.Mover.RestoreAll() end
+  SG:Fire("SIZE_CHANGED", s)
+  return true
+end
+SG:On("PLAYER_REGEN_ENABLED", function() if S.scalePending then S.ApplyScale() end end)
 
 function S.FontPath() return font.path end   -- for edit boxes (they aren't tracked like font strings)
 
@@ -160,14 +190,14 @@ end
 ------------------------------------------------------------------ controls (settings window)
 local function hover(btn, on) if btn.hl then btn.hl:SetShown(on and btn:IsEnabled() ~= false) end end
 
--- plain text button: 24 tall, hairline border, quiet hover
+-- plain text button: 28 tall, hairline border, quiet hover
 function S.Button(parent, label, width)
   local b = CreateFrame("Button", nil, parent)
-  b:SetSize(width or 72, 24)
+  b:SetSize(width or 80, 28)
   b.bg = S.Fill(b, 1, 1, 1, 0, "BACKGROUND")
   b.hl = S.Fill(b, 1, 1, 1, 0.05, "BORDER"); b.hl:Hide()
   b.border = S.Border(b, 1, 1, 1, 0.10)
-  b.text = S.Text(b, 11, S.C.text)
+  b.text = S.Text(b, 13, S.C.text)
   b.text:SetPoint("CENTER")
   b.text:SetText(label)
   b:SetScript("OnEnter", function(self) hover(self, true) end)
@@ -176,23 +206,23 @@ function S.Button(parent, label, width)
   return b
 end
 
--- on/off switch: 32x16 track, 12px square knob
+-- on/off switch: 40x20 track, 14px square knob
 function S.Switch(parent, onChange)
   local s = CreateFrame("Button", nil, parent)
-  s:SetSize(32, 16)
+  s:SetSize(40, 20)
   s.track = S.Fill(s, 1, 1, 1, 0.08)
   s.border = S.Border(s, 1, 1, 1, 0.10)
   s.knob = s:CreateTexture(nil, "ARTWORK")
   s.knob:SetTexture(WHITE)
-  s.knob:SetSize(12, 12)
+  s.knob:SetSize(14, 14)
   function s:SetChecked(v)
     self.checked = v and true or false
     self.knob:ClearAllPoints()
     if self.checked then
-      self.knob:SetPoint("RIGHT", -2, 0); self.knob:SetVertexColor(S.C.bronze[1], S.C.bronze[2], S.C.bronze[3], 1)
+      self.knob:SetPoint("RIGHT", -3, 0); self.knob:SetVertexColor(S.C.bronze[1], S.C.bronze[2], S.C.bronze[3], 1)
       self.track:SetVertexColor(S.C.bronze[1], S.C.bronze[2], S.C.bronze[3], 0.35)
     else
-      self.knob:SetPoint("LEFT", 2, 0); self.knob:SetVertexColor(0.55, 0.53, 0.5, 1)
+      self.knob:SetPoint("LEFT", 3, 0); self.knob:SetVertexColor(0.55, 0.53, 0.5, 1)
       self.track:SetVertexColor(1, 1, 1, 0.08)
     end
   end
@@ -208,18 +238,18 @@ end
 -- segmented control: one row of joined choices, exactly one selected. onSelect(index)
 function S.Segmented(parent, labels, onSelect)
   local g = CreateFrame("Frame", nil, parent)
-  g:SetHeight(24)
+  g:SetHeight(28)
   local x = 0
   for i, label in ipairs(labels) do
     local b = CreateFrame("Button", nil, g)
     b.index = i
     b.sel = S.Fill(b, S.C.bronze[1], S.C.bronze[2], S.C.bronze[3], 0.22, "BACKGROUND"); b.sel:Hide()
     b.hl = S.Fill(b, 1, 1, 1, 0.05, "BORDER"); b.hl:Hide()
-    b.text = S.Text(b, 11, S.C.sub)
+    b.text = S.Text(b, 13, S.C.sub)
     b.text:SetPoint("CENTER")
     b.text:SetText(label)
-    local w = math.max(48, math.floor((b.text:GetStringWidth() or 0) + 24 + 0.5))
-    b:SetSize(w, 24)
+    local w = math.max(56, math.floor((b.text:GetStringWidth() or 0) + 28 + 0.5))
+    b:SetSize(w, 28)
     b:SetPoint("LEFT", x, 0)
     x = x + w - 1                           -- neighbours share their 1px edge
     function b:SetChecked(v)

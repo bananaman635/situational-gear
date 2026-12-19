@@ -25,6 +25,7 @@ end
 
 local function help()
   SG:Print("/sg opens the options. Commands:")
+  print("  /sg sets  - open your gear sets")
   print("  /sg ctx  - show where you are and what you're targeting")
   print("  /sg debug  - print every context change to chat (toggle)")
   print("  /sg tag <group>  - remember your target's enemy group (e.g. /sg tag troll)")
@@ -33,7 +34,7 @@ local function help()
   print("  /sg items  - list the situational items you're wearing or carrying")
   print("  /sg best  - what to swap to right now (and why)")
   print("  /sg popup  - show the alert again (/sg popup reset puts it back at the top of the screen)")
-  print("  /sg test  - show a test alert (again for another biome); /sg test note - a test swap note")
+  print("  /sg test  - show a test alert (again for another biome); /sg test note - a test swap note; /sg test raid - the raid boss banner and button; /sg test pull - the potion at the pull")
   print("  /sg move  - unlock the alert and biome label to drag them (again to lock)")
   print("  /sg ignore <item>  - never suggest that item (shift-click Equip on the alert does the same); /sg unignore <item>")
   print("  /sg slot trinket top|bottom|auto  - which trinket comes off when SG swaps one in (same for ring)")
@@ -49,6 +50,8 @@ SlashCmdList.SITUATIONALGEAR = function(msg)
 
   if cmd == "" or cmd == "options" or cmd == "config" then
     SG:OpenOptions()
+  elseif cmd == "sets" then
+    SG:OpenOptions("sets")
   elseif cmd == "help" then
     help()
   elseif cmd == "ctx" then
@@ -118,10 +121,17 @@ SlashCmdList.SITUATIONALGEAR = function(msg)
   elseif cmd == "move" or cmd == "unlock" or cmd == "lock" then
     local on = cmd == "unlock" or (cmd == "move" and not SG:Unlocked())
     SG:SetUnlocked(on)
-    SG:Print(on and "frames unlocked: drag the alert and biome label, then Done (or /sg move) to lock" or "frames locked")
+    SG:Print(on and "frames unlocked: drag the alert, biome label and raid button, then Done (or /sg move) to lock" or "frames locked")
   elseif cmd == "test" then
     if rest:lower() == "note" then
       if not SG:TestNote() then SG:Print("no biome items in the data to show") end
+    elseif rest:lower() == "raid" then
+      local t = not InCombatLockdown() and SG:TestRaidPick()
+      if InCombatLockdown() then SG:Print("try the test after combat")
+      elseif t then SG:Print("a %s boss as it would look: the raid button, the banner and (click the button) the list. Picking equips nothing.", SG.TypeLabel(t):lower())
+      else SG:Print("none of your gear or potions has a bonus against a creature type, so raid bosses get no banner") end
+    elseif rest:lower() == "pull" then
+      if not SG:TestPullPrompt() then SG:Print("no slaying potions in the data to show") end
     elseif not SG:TestAlert() then SG:Print("no biome items in the data to show") end
   elseif cmd == "groups" then
     SG:Print("enemy groups: %s", groupList())

@@ -1,12 +1,14 @@
 -- Options: SG's own settings window (type /sg, or the button in Esc > Options > AddOns).
--- Five pages: Right now (what's boosted where you are), Alerts, Display, Gear guide (every bonus item and where it
--- drops), Ignored items. Nothing needs typed commands.
+-- Six pages: Right now (what's boosted where you are), Alerts, Display, Gear sets (your own sets of bonus gear),
+-- Gear guide (every bonus item and where it drops), Ignored items. Nothing needs typed commands.
 local _, SG = ...
 local S = SG.Style
 local C = S.C
 
-local W, H, SIDEBAR, HEADER = 640, 420, 160, 40
-local PAD_X, PAD_Y = 20, 16
+-- type: 16 page titles, 14 headings and names, 13 descriptions and meta. Everything on a 4 px grid.
+local W, H, SIDEBAR, HEADER = 760, 580, 184, 48
+local PAD_X, PAD_Y = 24, 24
+local ROW_H = 52                -- one settings row (heading and a line of description)
 local CONTENT_W = W - SIDEBAR - PAD_X * 2
 local MAX_ROWS, MAX_IGNORED = 4, 8
 
@@ -17,28 +19,28 @@ SG._optionsUI = ui
 
 ------------------------------------------------------------------ building blocks
 local function title(parent, text, size, color)
-  local fs = S.Text(parent, size or 12, color or C.text)
+  local fs = S.Text(parent, size or 14, color or C.text)
   fs:SetText(text)
   return fs
 end
 
 local function wrapText(parent, text, width)
-  local fs = S.Text(parent, 11, C.sub)
+  local fs = S.Text(parent, 13, C.sub)
   fs:SetWordWrap(true)
   fs:SetWidth(width)
-  fs:SetSpacing(4)
+  fs:SetSpacing(3)
   fs:SetText(text)
   return fs
 end
 
 -- one settings row: title, a line of description, control on the right; hairline under it. Returns the next y.
-local function row(page, y, heading, desc, control)
+local function row(page, y, heading, desc, control, h)
   local r = CreateFrame("Frame", nil, page)
   r:SetPoint("TOPLEFT", 0, y)
-  r:SetSize(CONTENT_W, 48)
+  r:SetSize(CONTENT_W, h or ROW_H)
   local cw = control and (control:GetWidth() or 0) or 0
   r.title = title(r, heading)
-  r.title:SetPoint("TOPLEFT", 0, -8)
+  r.title:SetPoint("TOPLEFT", 0, -10)
   r.desc = wrapText(r, desc, CONTENT_W - cw - 16)
   r.desc:SetPoint("TOPLEFT", r.title, "BOTTOMLEFT", 0, -4)
   if control then
@@ -48,13 +50,13 @@ local function row(page, y, heading, desc, control)
   end
   local line = S.Hairline(r)
   line:SetPoint("BOTTOMLEFT"); line:SetPoint("BOTTOMRIGHT")
-  return y - 48, r
+  return y - (h or ROW_H), r
 end
 
 local function pageTitle(page, text)
-  local fs = title(page, text, 14)
+  local fs = title(page, text, 16)
   fs:SetPoint("TOPLEFT", 0, 0)
-  return -14 - 12
+  return -16 - 12
 end
 
 local function iconOf(id)
@@ -63,20 +65,21 @@ local function iconOf(id)
 end
 
 ------------------------------------------------------------------ page: Right now
+local NOW_ROW, NOW_BLOCK = 40, 56   -- an item row; the "where you are" block
 local function itemRow(parent)
   local r = CreateFrame("Frame", nil, parent)
-  r:SetSize(CONTENT_W, 32)
+  r:SetSize(CONTENT_W, NOW_ROW)
   r.icon = r:CreateTexture(nil, "ARTWORK")
-  r.icon:SetSize(24, 24)
+  r.icon:SetSize(32, 32)
   r.icon:SetPoint("LEFT", 0, 0)
   r.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-  r.equip = S.Button(r, "Equip", 64)
+  r.equip = S.Button(r, "Equip", 72)
   r.equip:SetPoint("RIGHT", 0, 0)
-  r.name = S.Text(r, 12, C.text)
-  r.name:SetPoint("TOPLEFT", r.icon, "TOPRIGHT", 8, 1)
+  r.name = S.Text(r, 14, C.text)
+  r.name:SetPoint("TOPLEFT", r.icon, "TOPRIGHT", 12, 1)
   r.name:SetPoint("RIGHT", r.equip, "LEFT", -12, 0)
-  r.bonus = S.Text(r, 11, C.sub)
-  r.bonus:SetPoint("BOTTOMLEFT", r.icon, "BOTTOMRIGHT", 8, -1)
+  r.bonus = S.Text(r, 13, C.sub)
+  r.bonus:SetPoint("BOTTOMLEFT", r.icon, "BOTTOMRIGHT", 12, -1)
   r.bonus:SetPoint("RIGHT", r.equip, "LEFT", -12, 0)
   r.equip:SetScript("OnClick", function(self)
     if r.rec then SG:ApplyRecommendation({ r.rec }, function() SG:RefreshOptions() end) end
@@ -90,27 +93,27 @@ local function buildNow(page)
   -- where you are
   local b = CreateFrame("Frame", nil, page)
   b:SetPoint("TOPLEFT", 0, y)
-  b:SetSize(CONTENT_W, 48)
+  b:SetSize(CONTENT_W, NOW_BLOCK)
   S.Fill(b, 1, 1, 1, 0.03)
-  b.glyph = S.Glyph(b, 24)
-  b.glyph:SetPoint("LEFT", 12, 0)
-  b.name = title(b, "", 12)
-  b.name:SetPoint("TOPLEFT", 48, -9)
-  b.zone = S.Text(b, 11, C.sub)
-  b.zone:SetPoint("BOTTOMLEFT", 48, 9)
+  b.glyph = S.Glyph(b, 28)
+  b.glyph:SetPoint("LEFT", 16, 0)
+  b.name = title(b, "", 14)
+  b.name:SetPoint("TOPLEFT", 56, -10)
+  b.zone = S.Text(b, 13, C.sub)
+  b.zone:SetPoint("BOTTOMLEFT", 56, 10)
   ui.biome = b
-  y = y - 48 - 16
+  y = y - NOW_BLOCK - 16
 
   local function section(heading)
-    local h = title(page, heading, 12)
+    local h = title(page, heading, 14)
     h:SetPoint("TOPLEFT", 0, y)
-    y = y - 12 - 8
+    y = y - 14 - 8
     local rows = {}
     for i = 1, MAX_ROWS do
       rows[i] = itemRow(page)
-      rows[i]:SetPoint("TOPLEFT", 0, y - (i - 1) * 32)
+      rows[i]:SetPoint("TOPLEFT", 0, y - (i - 1) * NOW_ROW)
     end
-    local empty = S.Text(page, 11, C.dim)
+    local empty = S.Text(page, 13, C.dim)
     empty:SetPoint("TOPLEFT", 0, y - 4)
     return h, rows, empty
   end
@@ -168,21 +171,22 @@ local function refreshNow()
   local zone = ctx.subzone and ctx.subzone ~= "" and ctx.subzone ~= ctx.zone and (ctx.zone .. ", " .. ctx.subzone) or ctx.zone
   b.zone:SetText(zone or "")
   b.name:ClearAllPoints(); b.zone:ClearAllPoints()
-  local x = key and 48 or 12
-  b.name:SetPoint("TOPLEFT", x, -9); b.zone:SetPoint("BOTTOMLEFT", x, 9)
+  local x = key and 56 or 16
+  b.name:SetPoint("TOPLEFT", x, -10); b.zone:SetPoint("BOTTOMLEFT", x, 10)
 
   local biome, target = splitRecs()
   fillRows(ui.biomeRows, biome, ui.biomeEmpty, key and "Nothing in your bags is boosted here." or "Nothing to swap.")
   local why
-  if ctx.inInstance then why = "Inside dungeons and raids only biome bonuses count. The game hides your target until the pull."
+  if ctx.inInstance and ctx.instanceType == "raid" then why = "In raids the game hides your target's type. Target a boss: the SG raid button lights up when you carry gear for it."
+  elseif ctx.inInstance then why = "Inside dungeons and raids only biome bonuses count. The game hides your target until the pull."
   elseif not ctx.target then why = "No target. Boss bonuses only show in the open world."
   else why = "Nothing in your bags is boosted against this target." end
   -- the target section sits under however many biome rows there are
   local shown = math.max(1, math.min(#biome, MAX_ROWS))
-  local top = -26 - 48 - 16 - 20 - shown * 32 - 16
+  local top = -28 - NOW_BLOCK - 16 - 22 - shown * NOW_ROW - 16
   ui.targetHead:ClearAllPoints(); ui.targetHead:SetPoint("TOPLEFT", 0, top)
-  for i, r in ipairs(ui.targetRows) do r:ClearAllPoints(); r:SetPoint("TOPLEFT", 0, top - 20 - (i - 1) * 32) end
-  ui.targetEmpty:ClearAllPoints(); ui.targetEmpty:SetPoint("TOPLEFT", 0, top - 24)
+  for i, r in ipairs(ui.targetRows) do r:ClearAllPoints(); r:SetPoint("TOPLEFT", 0, top - 22 - (i - 1) * NOW_ROW) end
+  ui.targetEmpty:ClearAllPoints(); ui.targetEmpty:SetPoint("TOPLEFT", 0, top - 26)
   ui.targetEmpty:SetWidth(CONTENT_W); ui.targetEmpty:SetWordWrap(true)
   fillRows(ui.targetRows, target, ui.targetEmpty, why)
 end
@@ -208,10 +212,10 @@ local NOTES = { "all", "problems", "off" }
 local function buildAlerts(page)
   local y = pageTitle(page, "Alerts")
   -- previews, top right beside the title
-  ui.testNote = S.Button(page, "Test note", 80)
-  ui.testNote:SetPoint("TOPRIGHT", 0, 5)
+  ui.testNote = S.Button(page, "Test note", 96)
+  ui.testNote:SetPoint("TOPRIGHT", 0, 6)
   ui.testNote:SetScript("OnClick", function() SG:TestNote() end)
-  ui.test = S.Button(page, "Test alert", 80)
+  ui.test = S.Button(page, "Test alert", 96)
   ui.test:SetPoint("RIGHT", ui.testNote, "LEFT", -8, 0)
   ui.test:SetScript("OnClick", function() SG:TestAlert() end)
 
@@ -223,7 +227,22 @@ local function buildAlerts(page)
     if SG.CheckPrompt then SG:CheckPrompt() end
     SG:RefreshOptions()
   end)
-  y = row(page, y, "When a bonus turns on", "Ask shows the alert. Swap equips it for you before the pull.", ui.when)
+  -- the first row's text runs to two lines
+  y = row(page, y, "When a bonus turns on", "Ask shows the alert. Swap equips it for you before the pull.", ui.when, 68)
+
+  ui.raid = S.Segmented(page, { "Ask", "Off" }, function(i)
+    SG.db.raidBoss = i == 2 and "off" or "ask"
+    if i == 2 then SG:HideRaidPick(); SG:LightRaidButton(nil) end
+    if SG.ScheduleRaidPick then SG.ScheduleRaidPick() end
+  end)
+  y = row(page, y, "Raid bosses", "A banner when you carry gear for the boss.", ui.raid)
+
+  ui.pullPotions = S.Switch(page, function(v)
+    SG.db.pullPotions = v and true or false
+    if not v then SG:HidePullPrompt() end
+    SG:UpdateRaidButton()
+  end)
+  y = row(page, y, "Potions at the pull", "Names the slaying potion to drink when the fight starts.", ui.pullPotions)
 
   ui.putBack = S.Switch(page, function(v)
     SG.db.putBack = v and true or false
@@ -261,18 +280,38 @@ local function buildDisplay(page)
   y = row(page, y, "Biome icons on bag items", "So you don't sell or delete them. Baganator and the default bags.", ui.badges)
   ui.tooltip = S.Switch(page, function(v) SG.db.tooltipLine = v end)
   y = row(page, y, "Biome line in tooltips", "Works with every bag addon.", ui.tooltip)
+  ui.bagTab = S.Switch(page, function(v)
+    SG.db.bagTab = v and true or false
+    if not v then SG:SetHighlight(false) end
+    if SG.RefreshBagTab then SG.RefreshBagTab() end
+  end)
+  y = row(page, y, "Bonus gear button on bags", "Click it to light up everything with a bonus.", ui.bagTab)
+  ui.bank = S.Switch(page, function(v) SG.db.bankPanel = v and true or false end)
+  y = row(page, y, "Panel at the bank", "Beside the bank: your sets, and Deposit for bonus gear.", ui.bank)
+  ui.charTab = S.Switch(page, function(v)
+    SG.db.charTab = v and true or false
+    if SG.SetupCharTab then SG.SetupCharTab() end
+  end)
+  y = row(page, y, "Gear sets tab on the character panel", "Beside the equipment manager: equip, make and edit sets.", ui.charTab)
 
   local ctl = CreateFrame("Frame", nil, page)
-  ctl:SetSize(64 + 8 + 64, 24)
-  ui.unlock = S.Button(ctl, "Unlock", 64)
+  ctl:SetSize(80 + 8 + 80, 28)
+  ui.unlock = S.Button(ctl, "Unlock", 80)
   ui.unlock:SetPoint("RIGHT")
   ui.unlock:SetScript("OnClick", function() SG:SetUnlocked(not SG:Unlocked()); SG:RefreshOptions() end)
-  ui.resetPos = S.Button(ctl, "Reset", 64)
+  ui.resetPos = S.Button(ctl, "Reset", 80)
   ui.resetPos:SetPoint("RIGHT", ui.unlock, "LEFT", -8, 0)
   ui.resetPos:SetScript("OnClick", function()
     SG:ResetPopupPosition()
     if SG.ResetLabelPosition then SG:ResetLabelPosition() end
   end)
+  ui.size = S.Segmented(page, { "100%", "115%", "130%" }, function(i)
+    SG.db.size = S.SIZES[i]
+    if not S.ApplyScale() then SG:Print("Size changes when combat ends") end
+    if win then win:ClearAllPoints(); win:SetPoint("CENTER") end   -- the window grows from the middle
+  end)
+  y = row(page, y, "Size", "Everything SG draws: alerts, the raid button, this window.", ui.size)
+
   local r
   y, r = row(page, y, "Move frames", "Grid, snapping and coordinates. Esc or Done to finish.", ctl)
   ui.moveDesc = r.desc
@@ -280,7 +319,8 @@ end
 
 ------------------------------------------------------------------ page: Gear guide
 -- Every item with a biome or creature-type bonus, grouped, with where it comes from (Data\Sources.lua).
-local GUIDE_LIST_W, GUIDE_GAP, GUIDE_ROW_H, GUIDE_ROW_GAP = 156, 12, 44, 2
+local GUIDE_LIST_W, GUIDE_GAP, GUIDE_ROW_H, GUIDE_ROW_GAP = 184, 16, 60, 4
+local GUIDE_GROUP_H, GUIDE_TOP = 32, -28 - 16   -- a group row; where the lists start (under the switch and search)
 local GUIDE_ITEMS_W = CONTENT_W - GUIDE_LIST_W - GUIDE_GAP
 local GUIDE_GROUP_ROWS, GUIDE_ITEM_ROWS = 10, 6
 local PAGE_H = H - HEADER - 1 - PAD_Y * 2
@@ -439,16 +479,16 @@ local function buildGuide(page)
   ui.guideKind:SetPoint("TOPLEFT", 0, 0)
 
   local box = CreateFrame("EditBox", nil, page)
-  box:SetSize(132, 24)
+  box:SetSize(200, 28)
   box:SetPoint("TOPRIGHT", 0, 0)
   box:SetAutoFocus(false)
-  box:SetFont(S.FontPath(), 11, "")
+  box:SetFont(S.FontPath(), 13, "")
   box:SetTextColor(C.text[1], C.text[2], C.text[3])
-  box:SetTextInsets(8, 8, 0, 0)
+  box:SetTextInsets(12, 12, 0, 0)
   box:SetMaxLetters(40)
   box.border = S.Border(box, 1, 1, 1, 0.10)
-  box.hint = S.Text(box, 11, C.dim)
-  box.hint:SetPoint("LEFT", 8, 0)
+  box.hint = S.Text(box, 13, C.dim)
+  box.hint:SetPoint("LEFT", 12, 0)
   box.hint:SetText("Search items or zones")
   box:SetScript("OnTextChanged", function(self)
     local t = self:GetText() or ""
@@ -459,24 +499,24 @@ local function buildGuide(page)
   box:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
   ui.guideSearch = box
 
-  local top = -24 - 12
+  local top = GUIDE_TOP
   -- left: the groups
   ui.guideGroups = {}
   for i = 1, GUIDE_GROUP_ROWS do
     local b = CreateFrame("Button", nil, page)
-    b:SetSize(GUIDE_LIST_W, 24)
-    b:SetPoint("TOPLEFT", 0, top - (i - 1) * 26)
+    b:SetSize(GUIDE_LIST_W, GUIDE_GROUP_H)
+    b:SetPoint("TOPLEFT", 0, top - (i - 1) * (GUIDE_GROUP_H + 2))
     b.sel = S.Fill(b, 1, 1, 1, 0.06, "BACKGROUND"); b.sel:Hide()
     b.hl = S.Fill(b, 1, 1, 1, 0.03, "BORDER"); b.hl:Hide()
-    b.glyph = S.Glyph(b, 12)
-    b.glyph:SetPoint("LEFT", 8, 0)
-    b.count = S.Text(b, 11, C.dim)
-    b.count:SetPoint("RIGHT", -8, 0)
+    b.glyph = S.Glyph(b, 16)
+    b.glyph:SetPoint("LEFT", 12, 0)
+    b.count = S.Text(b, 13, C.dim)
+    b.count:SetPoint("RIGHT", -12, 0)
     b.here = b:CreateTexture(nil, "ARTWORK")
     b.here:SetTexture(S.WHITE); b.here:SetVertexColor(C.green[1], C.green[2], C.green[3], 1)
     b.here:SetSize(4, 4)
     b.here:SetPoint("RIGHT", b.count, "LEFT", -6, 0)
-    b.text = S.Text(b, 11, C.sub)
+    b.text = S.Text(b, 14, C.sub)
     b.text:SetPoint("LEFT", b.glyph, "RIGHT", 8, 0)
     b.text:SetPoint("RIGHT", b.here, "LEFT", -4, 0)
     b:SetScript("OnEnter", function(self) if not self.sel:IsShown() then self.hl:Show() end end)
@@ -488,20 +528,20 @@ local function buildGuide(page)
 
   -- right: the items in the picked group
   local x = GUIDE_LIST_W + GUIDE_GAP
-  ui.guideGlyph = S.Glyph(page, 16)
+  ui.guideGlyph = S.Glyph(page, 20)
   ui.guideGlyph:SetPoint("TOPLEFT", x, top - 4)
-  ui.guideTitle = S.Text(page, 13, C.text)
+  ui.guideTitle = S.Text(page, 16, C.text)
   ui.guideTitle:SetPoint("LEFT", ui.guideGlyph, "RIGHT", 8, 0)
-  ui.guideCount = S.Text(page, 11, C.sub)
+  ui.guideCount = S.Text(page, 13, C.sub)
   ui.guideCount:SetPoint("LEFT", ui.guideTitle, "RIGHT", 8, 0)
-  ui.guideNote = S.Text(page, 11, C.sub)
-  ui.guideNote:SetPoint("TOPLEFT", x, top - 24)
+  ui.guideNote = S.Text(page, 13, C.sub)
+  ui.guideNote:SetPoint("TOPLEFT", x, top - 32)
   ui.guideNote:SetWidth(GUIDE_ITEMS_W)
   ui.guideNote:SetWordWrap(true)
 
   local list = CreateFrame("Frame", nil, page)
-  list:SetPoint("TOPLEFT", x, top - 28)
-  list:SetSize(GUIDE_ITEMS_W, PAGE_H + top + 28)
+  list:SetPoint("TOPLEFT", x, top - 36)
+  list:SetSize(GUIDE_ITEMS_W, PAGE_H + top + 36)
   list:EnableMouseWheel(true)
   list:SetScript("OnMouseWheel", function(_, delta)
     guide.offset = guide.offset - (delta or 0)
@@ -512,23 +552,23 @@ local function buildGuide(page)
   ui.guideRows = {}
   for i = 1, GUIDE_ITEM_ROWS do
     local r = CreateFrame("Frame", nil, list)
-    r:SetSize(GUIDE_ITEMS_W - 6, GUIDE_ROW_H)
+    r:SetSize(GUIDE_ITEMS_W - 8, GUIDE_ROW_H)
     r.bg = S.Fill(r, 1, 1, 1, 0.03, "BACKGROUND")
     r.icon = r:CreateTexture(nil, "ARTWORK")
-    r.icon:SetSize(36, 36)
-    r.icon:SetPoint("LEFT", 4, 0)
+    r.icon:SetSize(44, 44)
+    r.icon:SetPoint("LEFT", 8, 0)
     r.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-    r.own = S.Text(r, 11, C.green)
-    r.own:SetPoint("TOPRIGHT", -6, -5)
-    r.name = S.Text(r, 12, C.text)
-    r.name:SetPoint("TOPLEFT", 48, -4)
+    r.own = S.Text(r, 13, C.green)
+    r.own:SetPoint("TOPRIGHT", -12, -7)
+    r.name = S.Text(r, 14, C.text)
+    r.name:SetPoint("TOPLEFT", 64, -7)
     r.name:SetPoint("RIGHT", r.own, "LEFT", -8, 0)
-    r.bonus = S.Text(r, 11, C.sub)
-    r.bonus:SetPoint("TOPLEFT", 48, -18)
-    r.bonus:SetPoint("RIGHT", -6, 0)
-    r.src = S.Text(r, 11, C.sub)
-    r.src:SetPoint("TOPLEFT", 48, -31)
-    r.src:SetPoint("RIGHT", -6, 0)
+    r.bonus = S.Text(r, 13, C.sub)
+    r.bonus:SetPoint("TOPLEFT", 64, -25)
+    r.bonus:SetPoint("RIGHT", -12, 0)
+    r.src = S.Text(r, 13, C.sub)
+    r.src:SetPoint("TOPLEFT", 64, -41)
+    r.src:SetPoint("RIGHT", -12, 0)
     r:EnableMouse(true)
     r:EnableMouseWheel(true)
     r:SetScript("OnMouseWheel", function(_, delta) guide.offset = guide.offset - (delta or 0); refreshGuide() end)
@@ -542,8 +582,8 @@ local function buildGuide(page)
   ui.guideThumb:SetTexture(S.WHITE)
   ui.guideThumb:SetVertexColor(1, 1, 1, 0.18)
   ui.guideThumb:SetWidth(2)
-  ui.guideEmpty = S.Text(list, 12, C.sub)
-  ui.guideEmpty:SetPoint("TOPLEFT", 4, -8)
+  ui.guideEmpty = S.Text(list, 14, C.sub)
+  ui.guideEmpty:SetPoint("TOPLEFT", 8, -8)
 end
 
 refreshGuide = function()
@@ -581,13 +621,13 @@ refreshGuide = function()
   if kind == "B" then S.SetGlyph(ui.guideGlyph, key, true) else S.SetGlyph(ui.guideGlyph, key, false, C.beige) end
   ui.guideTitle:SetText(key and groupLabel(kind, key) or "")
   ui.guideCount:SetText(guide.query ~= "" and string.format("%d of %d items", #rows, all) or string.format("%d items", all))
-  local note = kind == "M" and "Open world only. In dungeons and raids SG only uses biome bonuses."
+  local note = kind == "M" and "Open world, and raid bosses: you pick from the SG raid button. Not in dungeons."
     or (key and key == here and "You're here now.") or ""
   ui.guideNote:SetText(note)
 
   -- the list moves down under the note when there is one
-  local top = -24 - 12
-  local listTop = top - 28 - (note ~= "" and (kind == "M" and 32 or 16) or 0)
+  local top = GUIDE_TOP
+  local listTop = top - 36 - (note ~= "" and (kind == "M" and 40 or 24) or 0)
   ui.guideList:ClearAllPoints()
   ui.guideList:SetPoint("TOPLEFT", GUIDE_LIST_W + GUIDE_GAP, listTop)
   local listH = PAGE_H + listTop
@@ -631,20 +671,453 @@ refreshGuide = function()
 end
 ui.refreshGuide = function() refreshGuide() end
 
+------------------------------------------------------------------ page: Gear sets
+-- Your own sets: a name and the bonus gear you pick for it. Left: the sets. Right: the picked set's items and
+-- where each one is (worn, bags, bank, missing), or the picker (Worn / Bags / Bank tabs, bonus gear only).
+local SET_LIST_W, SET_GAP, SET_ROW_H, PICK_ROW_H = 184, 16, 48, 40
+local SET_ITEM_H = 40           -- a row in the set's item list
+local SET_DETAIL_W = CONTENT_W - SET_LIST_W - SET_GAP
+local SET_ITEM_ROWS, PICK_ROWS = 7, 6
+local PICK_TABS = { "worn", "bags", "bank" }
+local setsUI = { sel = 1, offset = 0, picking = false, tab = "worn", ticked = {}, drop = {}, msg = nil }
+ui.sets = setsUI
+local refreshSets
+
+local function hexOf(c) return string.format("%02x%02x%02x", c[1] * 255, c[2] * 255, c[3] * 255) end
+local function col(c, t) return "|cff" .. hexOf(c) .. t .. "|r" end
+local TAG = { worn = { "Worn", C.green }, bags = { "In bags", C.name }, bank = { "In bank", C.bronze }, missing = { "Missing", C.red } }
+
+local function currentSet() return SG.Sets()[setsUI.sel] end
+
+-- the short line under a set's name, and the line beside Equip set
+local function setSummary(set)
+  local c, n = SG:SetStatus(set), #(set.items or {})
+  if n == 0 then return col(C.sub, "No items yet") end
+  if c.missing > 0 then return col(C.red, c.missing .. " missing") end
+  if c.bank > 0 then return col(C.bronze, c.bank .. " in your bank") end
+  if c.bags > 0 then return col(C.sub, c.bags .. " in your bags") end
+  return col(C.green, "Wearing all " .. n)
+end
+local function setFooter(set)
+  local c = SG:SetStatus(set)
+  local extra = {}
+  if c.bank > 0 then extra[#extra + 1] = col(C.bronze, c.bank .. " in bank") end
+  if c.missing > 0 then extra[#extra + 1] = col(C.red, c.missing .. " missing") end
+  local tail = #extra > 0 and (col(C.dim, "  ·  ") .. table.concat(extra, col(C.dim, "  ·  "))) or ""
+  if c.bags > 0 then return col(C.text, tostring(c.bags)) .. col(C.sub, " to put on") .. tail, true end
+  if c.bank > 0 and c.missing == 0 then return col(C.bronze, c.bank .. " still in your bank"), false end
+  if c.missing > 0 or c.bank > 0 then return table.concat(extra, col(C.dim, "  ·  ")), false end
+  return col(C.green, "Wearing the whole set"), false
+end
+
+local function bonusLine(d, slotGroup)
+  local g, colored, text = SG.BonusLabel(d)
+  return g, colored, text .. (slotGroup and SLOT_NAME[slotGroup] and ("  ·  " .. SLOT_NAME[slotGroup]) or "")
+end
+
+local function nameOf(id, link, d)
+  return (link and link:match("%[(.-)%]")) or (d and d.n) or ("item " .. id)
+end
+local function qualityOf(id, d)
+  local q = C_Item.GetItemQualityByID and SG.Safe(C_Item.GetItemQualityByID(id))
+  return q or (d and d.q)
+end
+
+local function itemTooltip(owner, id, link)
+  if not GameTooltip then return end
+  GameTooltip:SetOwner(owner, "ANCHOR_RIGHT", 4, 0)
+  if link and link:find("|H") then GameTooltip:SetHyperlink(link) else GameTooltip:SetItemByID(id) end
+  GameTooltip:Show()
+end
+
+-- one row: icon, name, bonus line; extra on the right (a tag, or a tick box in the picker)
+local function setRow(parent, h, iconSize)
+  local r = CreateFrame("Button", nil, parent)
+  r:SetSize(SET_DETAIL_W, h)
+  r.bg = S.Fill(r, 1, 1, 1, 0.03, "BACKGROUND")
+  r.hl = S.Fill(r, 1, 1, 1, 0.04, "BORDER"); r.hl:Hide()
+  r.icon = r:CreateTexture(nil, "ARTWORK")
+  r.icon:SetSize(iconSize, iconSize)
+  r.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+  r.name = S.Text(r, 14, C.text)
+  r.name:SetWordWrap(false)
+  r.glyph = S.Glyph(r, 12)
+  r.bonus = S.Text(r, 13, C.sub)
+  r.bonus:SetWordWrap(false)
+  r:SetScript("OnEnter", function(self) self.hl:Show(); if self.id then itemTooltip(self, self.id, self.link) end end)
+  r:SetScript("OnLeave", function(self) self.hl:Hide(); if GameTooltip then GameTooltip:Hide() end end)
+  r:EnableMouseWheel(true)
+  r:SetScript("OnMouseWheel", function(_, delta) setsUI.offset = setsUI.offset - (delta or 0); refreshSets() end)
+  r:Hide()
+  return r
+end
+
+local function paintRow(r, id, link, d, slotGroup)
+  r.id, r.link = id, link
+  r.icon:SetTexture(iconOf(id))
+  r.name:SetText(nameOf(id, link, d))
+  r.name:SetTextColor(S.QualityColor(qualityOf(id, d)))
+  local g, colored, text = bonusLine(d, slotGroup)
+  if g then S.SetGlyph(r.glyph, g, colored, C.beige) else r.glyph:Hide() end
+  r.bonus:ClearAllPoints()
+  if g then r.bonus:SetPoint("LEFT", r.glyph, "RIGHT", 4, 0) else r.bonus:SetPoint("TOPLEFT", r.name, "BOTTOMLEFT", 0, -2) end
+  r.bonus:SetText(text)
+end
+
+local function buildSets(page)
+  -- left: the sets, and New set
+  setsUI.rows = {}
+  for i = 1, SG.MAX_SETS do
+    local b = CreateFrame("Button", nil, page)
+    b:SetSize(SET_LIST_W, SET_ROW_H)
+    b:SetPoint("TOPLEFT", 0, -(i - 1) * (SET_ROW_H + 4))
+    b.bg = S.Fill(b, 1, 1, 1, 0.03, "BACKGROUND")
+    b.bar = b:CreateTexture(nil, "ARTWORK")
+    b.bar:SetTexture(S.WHITE); b.bar:SetVertexColor(C.bronze[1], C.bronze[2], C.bronze[3], 1)
+    b.bar:SetWidth(2); b.bar:SetPoint("TOPLEFT", 0, -8); b.bar:SetPoint("BOTTOMLEFT", 0, 8)
+    b.name = S.Text(b, 14, C.text)
+    b.name:SetPoint("TOPLEFT", 12, -8); b.name:SetPoint("RIGHT", -12, 0); b.name:SetWordWrap(false)
+    b.what = S.Text(b, 13, C.sub)
+    b.what:SetPoint("BOTTOMLEFT", 12, 8); b.what:SetPoint("RIGHT", -12, 0); b.what:SetWordWrap(false)
+    b:SetScript("OnClick", function(self)
+      setsUI.sel, setsUI.offset, setsUI.picking, setsUI.msg = self.index, 0, false, nil
+      refreshSets()
+    end)
+    b:Hide()
+    setsUI.rows[i] = b
+  end
+  setsUI.new = S.Button(page, "New set", SET_LIST_W)
+  setsUI.new:SetScript("OnClick", function() SG:OptionsNewSet() end)
+
+  local x = SET_LIST_W + SET_GAP
+  local d = CreateFrame("Frame", nil, page)
+  d:SetPoint("TOPLEFT", x, 0)
+  d:SetSize(SET_DETAIL_W, PAGE_H)
+  setsUI.detail = d
+
+  -- the name
+  local box = CreateFrame("EditBox", nil, d)
+  box:SetSize(SET_DETAIL_W, 32)
+  box:SetPoint("TOPLEFT", 0, 0)
+  box:SetAutoFocus(false)
+  box:SetFont(S.FontPath(), 16, "")
+  box:SetTextColor(1, 1, 1)
+  box:SetMaxLetters(32)
+  box.line = S.Hairline(box)
+  box.line:SetPoint("BOTTOMLEFT"); box.line:SetPoint("BOTTOMRIGHT")
+  box.line:SetVertexColor(1, 1, 1, 0.14)
+  box.hint = S.Text(box, 16, C.dim)
+  box.hint:SetPoint("LEFT", 0, 0)
+  box.hint:SetText("Name this set")
+  box:SetScript("OnEditFocusGained", function(self) self.line:SetVertexColor(C.beige[1], C.beige[2], C.beige[3], 1) end)
+  box:SetScript("OnEditFocusLost", function(self) self.line:SetVertexColor(1, 1, 1, 0.14); refreshSets() end)
+  box:SetScript("OnTextChanged", function(self)
+    local set, t = currentSet(), (self:GetText() or "")
+    self.hint:SetShown(t == "")
+    t = t:gsub("^%s+", ""):gsub("%s+$", "")
+    if set and t ~= set.name then
+      set.name = t
+      local b = setsUI.rows[setsUI.sel]
+      if b then b.name:SetText(t ~= "" and t or "New set") end
+    end
+  end)
+  box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+  box:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+  setsUI.name = box
+
+  -- the set's items
+  local view = CreateFrame("Frame", nil, d)
+  view:SetPoint("TOPLEFT", 0, -48)
+  view:SetPoint("BOTTOMRIGHT")
+  setsUI.view = view
+  setsUI.head = S.Text(view, 13, C.sub)
+  setsUI.head:SetPoint("TOPLEFT", 0, 0)
+  setsUI.head:SetText("Items")
+  setsUI.addMore = CreateFrame("Button", nil, view)
+  setsUI.addMore:SetSize(80, 20)
+  setsUI.addMore:SetPoint("TOPRIGHT", 0, 2)
+  setsUI.addMore.text = S.Text(setsUI.addMore, 13, C.beige)
+  setsUI.addMore.text:SetPoint("RIGHT")
+  setsUI.addMore.text:SetText("Add more")
+  setsUI.addMore:SetScript("OnEnter", function(self) self.text:SetTextColor(1, 1, 1) end)
+  setsUI.addMore:SetScript("OnLeave", function(self) self.text:SetTextColor(C.beige[1], C.beige[2], C.beige[3]) end)
+  setsUI.count = S.Text(view, 13, C.sub)
+  setsUI.count:SetPoint("RIGHT", setsUI.addMore.text, "LEFT", -12, 0)
+  setsUI.items = {}
+  for i = 1, SET_ITEM_ROWS do
+    local r = setRow(view, SET_ITEM_H, 28)
+    r:SetPoint("TOPLEFT", 0, -24 - (i - 1) * (SET_ITEM_H + 2))
+    r.icon:SetPoint("LEFT", 6, 0)
+    r.remove = CreateFrame("Button", nil, r)
+    r.remove:SetSize(24, 24)
+    r.remove:SetPoint("RIGHT", -4, 0)
+    r.remove.glyph = S.Glyph(r.remove, 10)
+    r.remove.glyph:SetPoint("CENTER")
+    S.SetGlyph(r.remove.glyph, "CLOSE", false, C.dim)
+    r.remove:SetScript("OnEnter", function(self) S.SetGlyph(self.glyph, "CLOSE", false, C.text) end)
+    r.remove:SetScript("OnLeave", function(self) S.SetGlyph(self.glyph, "CLOSE", false, C.dim) end)
+    r.remove:SetScript("OnClick", function()
+      local set = currentSet()
+      if set and r.index then SG:RemoveFromSet(set, r.index) end
+      refreshSets()
+    end)
+    r.tag = S.Text(r, 13, C.text)
+    r.tag:SetPoint("RIGHT", r.remove, "LEFT", -8, 0)
+    r.dot = r:CreateTexture(nil, "ARTWORK")
+    r.dot:SetTexture(S.WHITE); r.dot:SetSize(6, 6)
+    r.dot:SetPoint("RIGHT", r.tag, "LEFT", -6, 0)
+    r.name:SetPoint("TOPLEFT", 44, -4); r.name:SetPoint("RIGHT", r.dot, "LEFT", -8, 0)
+    r.glyph:SetPoint("BOTTOMLEFT", 44, 6)
+    r.bonus:SetPoint("RIGHT", r.dot, "LEFT", -8, 0)
+    setsUI.items[i] = r
+  end
+  setsUI.empty = CreateFrame("Frame", nil, view)
+  setsUI.empty:SetPoint("TOPLEFT", 0, -24)
+  setsUI.empty:SetPoint("BOTTOMRIGHT", 0, 40)
+  S.Border(setsUI.empty, 1, 1, 1, 0.06)
+  setsUI.empty.text = S.Text(setsUI.empty, 13, C.dim)
+  setsUI.empty.text:SetPoint("CENTER", 0, 16)
+  setsUI.empty.text:SetWidth(SET_DETAIL_W - 48)
+  setsUI.empty.text:SetWordWrap(true)
+  setsUI.empty.text:SetJustifyH("CENTER")
+  setsUI.empty.text:SetText("Pick gear with a biome, creature or time of day bonus, from what you're wearing, your bags or your bank.")
+  setsUI.addItems = S.Button(setsUI.empty, "Add items", 104)
+  setsUI.addItems:SetPoint("TOP", setsUI.empty.text, "BOTTOM", 0, -12)
+  local function openPicker()
+    setsUI.picking, setsUI.tab, setsUI.offset, setsUI.msg = true, "worn", 0, nil
+    wipe(setsUI.ticked); wipe(setsUI.drop)
+    refreshSets()
+  end
+  setsUI.addItems:SetScript("OnClick", openPicker)
+  setsUI.addMore:SetScript("OnClick", openPicker)
+
+  setsUI.status = S.Text(view, 13, C.sub)
+  setsUI.status:SetPoint("BOTTOMLEFT", 0, 8)
+  setsUI.status:SetPoint("RIGHT", view, "RIGHT", -176, 0)
+  setsUI.status:SetWordWrap(false)
+  setsUI.equip = S.Button(view, "Equip set", 96)
+  setsUI.equip:SetPoint("BOTTOMRIGHT", 0, 0)
+  setsUI.equip:SetScript("OnClick", function()
+    local set = currentSet()
+    if not set then return end
+    if InCombatLockdown() then setsUI.msg = col(C.red, "Can't change gear in combat"); refreshSets(); return end
+    SG:EquipSet(set, function(ok, tried)
+      setsUI.msg = (tried > 0 and ok < tried) and col(C.red, string.format("Put on %d of %d, the game refused the rest", ok, tried)) or nil
+      refreshSets()
+    end)
+  end)
+  setsUI.delete = CreateFrame("Button", nil, view)
+  setsUI.delete:SetSize(64, 28)
+  setsUI.delete:SetPoint("RIGHT", setsUI.equip, "LEFT", -12, 0)
+  setsUI.delete.text = S.Text(setsUI.delete, 13, C.dim)
+  setsUI.delete.text:SetPoint("RIGHT")
+  setsUI.delete.text:SetText("Delete")
+  setsUI.delete:SetScript("OnEnter", function(self) self.text:SetTextColor(C.red[1], C.red[2], C.red[3]) end)
+  setsUI.delete:SetScript("OnLeave", function(self) self.text:SetTextColor(C.dim[1], C.dim[2], C.dim[3]) end)
+  setsUI.delete:SetScript("OnClick", function()
+    local set = currentSet()
+    if not set then return end
+    SG:DeleteSet(set)
+    setsUI.sel, setsUI.offset, setsUI.picking, setsUI.msg = math.max(1, setsUI.sel - 1), 0, false, nil
+    refreshSets()
+  end)
+
+  -- the picker: Worn / Bags / Bank, bonus gear only
+  local pick = CreateFrame("Frame", nil, d)
+  pick:SetPoint("TOPLEFT", 0, -48)
+  pick:SetPoint("BOTTOMRIGHT")
+  pick:Hide()
+  setsUI.pick = pick
+  setsUI.tabs = S.Segmented(pick, { "Worn 00", "Bags 00", "Bank 00" }, function(i)
+    setsUI.tab, setsUI.offset = PICK_TABS[i], 0
+    refreshSets()
+  end)
+  setsUI.tabs:SetPoint("TOPLEFT", 0, 0)
+  setsUI.hint = S.Text(pick, 13, C.dim)
+  setsUI.hint:SetPoint("TOPLEFT", 0, -40)
+  setsUI.picks = {}
+  for i = 1, PICK_ROWS do
+    local r = setRow(pick, PICK_ROW_H, 28)
+    r:SetPoint("TOPLEFT", 0, -64 - (i - 1) * (PICK_ROW_H + 2))
+    r.box = CreateFrame("Frame", nil, r)
+    r.box:SetSize(16, 16)
+    r.box:SetPoint("LEFT", 8, 0)
+    r.box.fill = S.Fill(r.box, C.bronze[1], C.bronze[2], C.bronze[3], 0.35)
+    r.box.border = S.Border(r.box, 1, 1, 1, 0.22)
+    r.box.tick = S.Glyph(r.box, 12, "OVERLAY")
+    r.box.tick:SetPoint("CENTER")
+    r.icon:SetPoint("LEFT", 32, 0)
+    r.name:SetPoint("TOPLEFT", 72, -4); r.name:SetPoint("RIGHT", -12, 0)
+    r.glyph:SetPoint("BOTTOMLEFT", 72, 6)
+    r.bonus:SetPoint("RIGHT", -12, 0)
+    r.inSet = S.Text(r, 13, C.dim)
+    r.inSet:SetPoint("RIGHT", -12, 0)
+    r:SetScript("OnClick", function(self)
+      if not self.key then return end
+      if self.have then   -- already in the set: untick to take it out
+        setsUI.drop[self.id] = (not setsUI.drop[self.id]) or nil
+      else
+        setsUI.ticked[self.key] = (not setsUI.ticked[self.key]) and { id = self.id, link = self.link } or nil
+      end
+      refreshSets()
+    end)
+    setsUI.picks[i] = r
+  end
+  setsUI.pickEmpty = S.Text(pick, 13, C.dim)
+  setsUI.pickEmpty:SetPoint("TOPLEFT", 8, -68)
+  setsUI.pickEmpty:SetWidth(SET_DETAIL_W - 16)
+  setsUI.pickEmpty:SetWordWrap(true)
+  setsUI.add = S.Button(pick, "Add", 112)
+  setsUI.add:SetPoint("BOTTOMRIGHT", 0, 0)
+  setsUI.add:SetScript("OnClick", function()
+    local set, list = currentSet(), {}
+    if not set then return end
+    for _, it in pairs(setsUI.ticked) do list[#list + 1] = it end
+    for i = #(set.items or {}), 1, -1 do
+      if setsUI.drop[set.items[i].id] then SG:RemoveFromSet(set, i) end
+    end
+    if #list > 0 then
+      table.sort(list, function(a, b) return a.id < b.id end)
+      SG:AddToSet(set, list)
+    end
+    setsUI.picking, setsUI.offset = false, 0
+    wipe(setsUI.ticked); wipe(setsUI.drop)
+    refreshSets()
+  end)
+  setsUI.cancel = S.Button(pick, "Cancel", 80)
+  setsUI.cancel:SetPoint("RIGHT", setsUI.add, "LEFT", -8, 0)
+  setsUI.cancel:SetScript("OnClick", function() setsUI.picking = false; wipe(setsUI.ticked); wipe(setsUI.drop); refreshSets() end)
+
+  setsUI.intro = wrapText(page, "Make a set for whatever you're doing: name it and pick the bonus gear that goes in it. "
+    .. "Equip set puts it on, and at the bank SG shows what each set has in there.", SET_DETAIL_W)
+  setsUI.intro:SetPoint("TOPLEFT", x, 0)
+end
+
+local function tickedCount() local n = 0; for _ in pairs(setsUI.ticked) do n = n + 1 end return n end
+local function dropCount() local n = 0; for _ in pairs(setsUI.drop) do n = n + 1 end return n end
+local function items(n) return n .. " item" .. (n == 1 and "" or "s") end
+
+refreshSets = function()
+  if not setsUI.rows then return end
+  local list = SG.Sets()
+  setsUI.sel = math.max(1, math.min(setsUI.sel, #list))
+  for i, b in ipairs(setsUI.rows) do
+    local set = list[i]
+    b.index = i
+    if set then
+      local on = i == setsUI.sel
+      b.bg:SetVertexColor(1, 1, 1, on and 0.07 or 0.03)
+      b.bar:SetShown(on)
+      b.name:SetText(set.name ~= "" and set.name or "New set")
+      b.what:SetText(setSummary(set))
+      b:Show()
+    else
+      b:Hide()
+    end
+  end
+  setsUI.new:ClearAllPoints()
+  setsUI.new:SetPoint("TOPLEFT", 0, -#list * (SET_ROW_H + 4) - 4)
+  if #list >= SG.MAX_SETS then setsUI.new:Disable(); setsUI.new:SetAlpha(0.4) else setsUI.new:Enable(); setsUI.new:SetAlpha(1) end
+
+  local set = list[setsUI.sel]
+  setsUI.detail:SetShown(set ~= nil)
+  setsUI.intro:SetShown(set == nil)
+  if not set then return end
+  if not setsUI.name:HasFocus() then setsUI.name:SetText(set.name or "") end
+  setsUI.name.hint:SetShown((set.name or "") == "")
+  setsUI.view:SetShown(not setsUI.picking)
+  setsUI.pick:SetShown(setsUI.picking)
+
+  if setsUI.picking then
+    local gear = {}
+    for i, tab in ipairs(PICK_TABS) do
+      gear[tab] = SG:BonusGear(tab)
+      setsUI.tabs[i].text:SetText((i == 1 and "Worn " or i == 2 and "Bags " or "Bank ") .. #gear[tab])
+    end
+    for i, tab in ipairs(PICK_TABS) do if tab == setsUI.tab then setsUI.tabs:Select(i) end end
+    local rows = gear[setsUI.tab]
+    local n, m = tickedCount(), dropCount()
+    local changes = {}
+    if n > 0 then changes[#changes + 1] = n .. " to add" end
+    if m > 0 then changes[#changes + 1] = m .. " to remove" end
+    setsUI.hint:SetText(#changes > 0 and table.concat(changes, "  ·  ")
+      or (setsUI.tab == "bank" and "From your last bank visit" or "Gear with a bonus · untick to remove"))
+    setsUI.offset = math.max(0, math.min(setsUI.offset, #rows - PICK_ROWS))
+    for i, r in ipairs(setsUI.picks) do
+      local it = rows[setsUI.offset + i]
+      if it then
+        paintRow(r, it.id, it.link, it.data, it.slot or (it.data and it.data.slot))
+        r.key = setsUI.tab .. ":" .. it.id .. ":" .. tostring(it.where.equipped or it.where.bag) .. ":" .. tostring(it.where.slot or "")
+        r.have = SG.SetHas(set, it.id)
+        local dropping = r.have and setsUI.drop[it.id]
+        r.inSet:SetText(dropping and "Removing" or (r.have and "In set" or ""))
+        local ic = dropping and C.red or C.dim
+        r.inSet:SetTextColor(ic[1], ic[2], ic[3])
+        r.bonus:SetPoint("RIGHT", r.have and -88 or -12, 0)
+        local on = (r.have and not dropping) or (not r.have and setsUI.ticked[r.key] ~= nil)
+        r.box.fill:SetShown(on)
+        if on then S.SetGlyph(r.box.tick, "CHECK", false, C.text) else r.box.tick:Hide() end
+        r:SetAlpha(1)
+        r:Show()
+      else
+        r.id, r.key = nil, nil
+        r:Hide()
+      end
+    end
+    local empty = { worn = "You're not wearing anything with a bonus.", bags = "Nothing with a bonus in your bags.",
+      bank = SG.char.bank and "Nothing with a bonus in your bank." or "Open your bank once and SG remembers what's in it." }
+    setsUI.pickEmpty:SetText(#rows == 0 and empty[setsUI.tab] or "")
+    setsUI.add:SetLabel((n > 0 and m > 0) and "Save changes" or (m > 0 and ("Remove " .. items(m))) or (n > 0 and ("Add " .. items(n))) or "Add")
+    setsUI.add:SetWidth(m > 0 and 136 or 112)
+    if n + m > 0 then setsUI.add:Enable(); setsUI.add:SetAlpha(1) else setsUI.add:Disable(); setsUI.add:SetAlpha(0.4) end
+    return
+  end
+
+  local items = set.items or {}
+  local n = #items
+  setsUI.count:SetText(n > 0 and string.format("%d item%s", n, n == 1 and "" or "s") or "")
+  setsUI.addMore:SetShown(n > 0)
+  setsUI.empty:SetShown(n == 0)
+  setsUI.offset = math.max(0, math.min(setsUI.offset, n - SET_ITEM_ROWS))
+  for i, r in ipairs(setsUI.items) do
+    local idx = setsUI.offset + i
+    local it = items[idx]
+    r.index = it and idx or nil
+    if it then
+      local d = SG.ItemData(it.id)
+      paintRow(r, it.id, it.link, d, nil)
+      local where = SG:ItemLocation(it.id)
+      local t = TAG[where]
+      r.tag:SetText(t[1]); r.tag:SetTextColor(t[2][1], t[2][2], t[2][3])
+      r.dot:SetVertexColor(t[2][1], t[2][2], t[2][3], 1)
+      r.icon:SetDesaturated(where == "missing")
+      r:Show()
+    else
+      r.id = nil
+      r:Hide()
+    end
+  end
+  local footer, canEquip = setFooter(set)
+  setsUI.status:SetText(setsUI.msg or (n > 0 and footer or ""))
+  setsUI.equip:SetShown(n > 0)
+  if canEquip then setsUI.equip:Enable(); setsUI.equip:SetAlpha(1) else setsUI.equip:Disable(); setsUI.equip:SetAlpha(0.4) end
+end
+ui.refreshSets = function() refreshSets() end
+
 ------------------------------------------------------------------ page: Ignored items
 local function buildIgnored(page)
   local y = pageTitle(page, "Ignored items")
   local d = wrapText(page, "SG never suggests these. Shift-click Equip on the alert to add one.", CONTENT_W)
   d:SetPoint("TOPLEFT", 0, y)
-  y = y - 16 - 12
+  y = y - 20 - 12
   ui.ign = {}
   for i = 1, MAX_IGNORED do
     local r = CreateFrame("Frame", nil, page)
-    r:SetSize(CONTENT_W, 32)
-    r:SetPoint("TOPLEFT", 0, y - (i - 1) * 32)
-    r.text = S.Text(r, 12, C.text)
+    r:SetSize(CONTENT_W, 44)
+    r:SetPoint("TOPLEFT", 0, y - (i - 1) * 44)
+    r.text = S.Text(r, 14, C.text)
     r.text:SetPoint("LEFT", 0, 0)
-    r.remove = S.Button(r, "Allow again", 88)
+    r.remove = S.Button(r, "Allow again", 112)
     r.remove:SetPoint("RIGHT", 0, 0)
     r.remove:SetScript("OnClick", function()
       if r.itemID and SG.char.ignore then SG.char.ignore[r.itemID] = nil end
@@ -656,7 +1129,7 @@ local function buildIgnored(page)
     r:Hide()
     ui.ign[i] = r
   end
-  ui.ignNone = S.Text(page, 11, C.dim)
+  ui.ignNone = S.Text(page, 13, C.dim)
   ui.ignNone:SetPoint("TOPLEFT", 0, y - 4)
   ui.ignNone:SetText("Nothing ignored.")
 end
@@ -666,6 +1139,7 @@ local PAGES = {
   { key = "now", label = "Right now", build = buildNow, refresh = refreshNow },
   { key = "alerts", label = "Alerts", build = buildAlerts },
   { key = "display", label = "Display", build = buildDisplay },
+  { key = "sets", label = "Gear sets", build = buildSets },
   { key = "guide", label = "Gear guide", build = buildGuide },
   { key = "ignored", label = "Ignored items", build = buildIgnored },
 }
@@ -688,6 +1162,7 @@ local function build()
   win = CreateFrame("Frame", "SituationalGearWindow", UIParent)
   win:SetSize(W, H)
   win:SetPoint("CENTER")
+  S.Scaled(win)
   win:SetFrameStrata("DIALOG")
   win:SetToplevel(true)
   win:EnableMouse(true)
@@ -706,15 +1181,15 @@ local function build()
   head:RegisterForDrag("LeftButton")
   head:SetScript("OnDragStart", function() win:StartMoving() end)
   head:SetScript("OnDragStop", function() win:StopMovingOrSizing() end)
-  local t = title(head, "Situational Gear", 14)
-  t:SetPoint("LEFT", 16, 0)
-  ui.version = S.Text(head, 11, C.dim)
+  local t = title(head, "Situational Gear", 16)
+  t:SetPoint("LEFT", 24, 0)
+  ui.version = S.Text(head, 13, C.dim)
   ui.version:SetPoint("LEFT", t, "RIGHT", 8, 0)
   ui.version:SetText((tostring(SG.version):gsub("%-.*$", "")))
   local close = CreateFrame("Button", nil, head)
-  close:SetSize(24, 24)
+  close:SetSize(32, 32)
   close:SetPoint("RIGHT", -8, 0)
-  close.glyph = S.Glyph(close, 12)
+  close.glyph = S.Glyph(close, 14)
   close.glyph:SetPoint("CENTER")
   S.SetGlyph(close.glyph, "CLOSE", false, C.sub)
   close:SetScript("OnEnter", function(self) S.SetGlyph(self.glyph, "CLOSE", false, C.text) end)
@@ -740,14 +1215,14 @@ local function build()
 
   for i, p in ipairs(PAGES) do
     local b = CreateFrame("Button", nil, side)
-    b:SetSize(SIDEBAR, 32)
-    b:SetPoint("TOPLEFT", 0, -8 - (i - 1) * 34)
+    b:SetSize(SIDEBAR, 36)
+    b:SetPoint("TOPLEFT", 0, -12 - (i - 1) * 40)
     b.bg = S.Fill(b, 1, 1, 1, 0.05)
     b.bar = b:CreateTexture(nil, "ARTWORK")
     b.bar:SetTexture(S.WHITE); b.bar:SetVertexColor(C.bronze[1], C.bronze[2], C.bronze[3], 1)
     b.bar:SetWidth(2); b.bar:SetPoint("TOPLEFT", 0, -8); b.bar:SetPoint("BOTTOMLEFT", 0, 8)
-    b.text = S.Text(b, 12, C.dim)
-    b.text:SetPoint("LEFT", 16, 0)
+    b.text = S.Text(b, 14, C.dim)
+    b.text:SetPoint("LEFT", 24, 0)
     b.text:SetText(p.label)
     b:SetScript("OnEnter", function(self) if ui.page ~= p.key then self.text:SetTextColor(C.text[1], C.text[2], C.text[3]) end end)
     b:SetScript("OnLeave", function(self) if ui.page ~= p.key then self.text:SetTextColor(C.dim[1], C.dim[2], C.dim[3]) end end)
@@ -791,6 +1266,8 @@ function SG:RefreshOptions()
       seg.desc:SetText(pairDesc(group))
     end
     ui.sound:SetChecked(SG.db.sound)
+    ui.raid:Select(SG.db.raidBoss == "off" and 2 or 1)
+    ui.pullPotions:SetChecked(SG.db.pullPotions ~= false)
     ui.putBack:SetChecked(SG.db.putBack ~= false)
     local ni = 1
     for i, k in ipairs(NOTES) do if SG.db.notes == k then ni = i end end
@@ -799,11 +1276,19 @@ function SG:RefreshOptions()
     ui.label:SetChecked(SG.db.showLabel)
     ui.badges:SetChecked(SG.db.bagBadges)
     ui.tooltip:SetChecked(SG.db.tooltipLine)
+    ui.bank:SetChecked(SG.db.bankPanel ~= false)
+    ui.bagTab:SetChecked(SG.db.bagTab ~= false)
+    ui.charTab:SetChecked(SG.db.charTab ~= false)
     ui.unlock:SetLabel(SG:Unlocked() and "Lock" or "Unlock")
+    local si = 1
+    for i, n in ipairs(S.SIZES) do if tonumber(SG.db.size) == n then si = i end end
+    ui.size:Select(si)
     ui.moveDesc:SetText(SG.Mover.EUI() and "Opens EllesmereUI's Unlock Mode, under Situational Gear."
       or "Grid, snapping and coordinates. Esc or Done to finish.")
   elseif ui.page == "guide" then
     refreshGuide()
+  elseif ui.page == "sets" then
+    refreshSets()
   elseif ui.page == "ignored" then
     local list = {}
     for id, name in pairs(SG.char.ignore or {}) do list[#list + 1] = { id = id, name = type(name) == "string" and name or tostring(id) } end
@@ -824,6 +1309,21 @@ function SG:OpenOptions(page)
   if page then selectPage(page) else SG:RefreshOptions() end
 end
 
+-- a new, empty set selected on the Gear sets page, its name box ready to type in
+function SG:OptionsNewSet()
+  if not SG:NewSet() then return false end
+  setsUI.sel, setsUI.offset, setsUI.picking, setsUI.msg = #SG.Sets(), 0, false, nil
+  refreshSets()
+  if setsUI.name then setsUI.name:SetFocus() end
+  return true
+end
+
+-- opens the settings window on Gear sets with a new set started (or just the page when you have the most sets)
+function SG:OpenNewSet()
+  SG:OpenOptions("sets")
+  if #SG.Sets() < SG.MAX_SETS then SG:OptionsNewSet() end
+end
+
 function SG:ToggleOptions()
   if win and win:IsShown() then win:Hide() else SG:OpenOptions() end
 end
@@ -832,6 +1332,8 @@ SG:Listen("CONTEXT_CHANGED", function() SG:RefreshOptions() end)
 SG:Listen("RECOMMENDATION_CHANGED", function() SG:RefreshOptions() end)
 SG:Listen("INVENTORY_CHANGED", function() SG:RefreshOptions() end)   -- names in the trinket/ring descriptions
 SG:Listen("UNLOCK_CHANGED", function() SG:RefreshOptions() end)
+SG:Listen("SETS_CHANGED", function() SG:RefreshOptions() end)
+SG:Listen("BANK_CHANGED", function() SG:RefreshOptions() end)
 
 ------------------------------------------------------------------ a small entry in Esc > Options > AddOns that opens the window
 local stub = CreateFrame("Frame", "SituationalGearOptions")
@@ -840,13 +1342,13 @@ local stubBuilt
 stub:SetScript("OnShow", function(self)
   if stubBuilt then return end
   stubBuilt = true
-  local t = S.Text(self, 14, C.text)
+  local t = S.Text(self, 16, C.text)
   t:SetPoint("TOPLEFT", 16, -16)
   t:SetText("Situational Gear")
-  local d = S.Text(self, 11, C.sub)
+  local d = S.Text(self, 13, C.sub)
   d:SetPoint("TOPLEFT", t, "BOTTOMLEFT", 0, -8)
   d:SetText("Settings live in their own window. Type /sg to open it any time.")
-  local b = S.Button(self, "Open settings", 112)
+  local b = S.Button(self, "Open settings", 128)
   b:SetPoint("TOPLEFT", d, "BOTTOMLEFT", 0, -12)
   b:SetScript("OnClick", function() SG:OpenOptions() end)
   ui.stubOpen = b

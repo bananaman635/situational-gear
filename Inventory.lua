@@ -134,6 +134,8 @@ local function examine(id, link, where, getTooltip)
   return { id = id, link = link, name = name or data.n, icon = icon, slot = slot, equipLoc = equipLoc, data = data, guessed = guessed, where = where }
 end
 
+SG.ExamineItem = examine   -- Bank.lua reads bank items the same way
+
 local function scan()
   local list, equipped, pending, guessedN = {}, {}, 0, 0
   local function add(r)
@@ -176,6 +178,13 @@ local function scan()
   end
 end
 SG.ScanInventory = scan
+
+-- an item's bonus data: from Data/Items.lua, or read from its tooltip earlier this session
+function SG.ItemData(id)
+  if not id then return nil end
+  if SG.Items[id] then return SG.Items[id] end
+  for _, r in ipairs(SG.inv.list or {}) do if r.id == id then return r.data end end
+end
 
 -- one scan per burst of events
 local token = 0

@@ -4,7 +4,8 @@
 --  * Without it: SG's own move mode with the same basics. A grid from the screen centre, snapping (hold Shift
 --    to drag freely), the anchor point marked on each frame with its coordinates, and an editor for the
 --    selected frame: anchor point picker, X / Y boxes, arrow keys nudge 1 px (Shift: 10).
--- Positions are saved per frame as { point, relativePoint, x, y } against UIParent.
+-- Positions are saved per frame as { point, relativePoint, x, y } against UIParent, in UIParent's units. SG's
+-- Size setting scales the frames themselves, so offsets are divided by the frame's scale when they're applied.
 local _, SG = ...
 local S = SG.Style
 local C = S.C
@@ -19,9 +20,23 @@ local selected
 local function round(v) return math.floor((v or 0) + 0.5) end
 
 ------------------------------------------------------------------ positions
+local function scaleOf(f) local s = f.GetScale and f:GetScale(); return (type(s) == "number" and s > 0) and s or 1 end
+
 local function setPos(f, point, rel, x, y)
+  local s = scaleOf(f)
   f:ClearAllPoints()
-  f:SetPoint(point, UIParent, rel, x, y)
+  f:SetPoint(point, UIParent, rel, x / s, y / s)
+end
+
+-- a default anchor is written in screen units: divide its offset by the frame's scale too
+local function applyDefault(e)
+  e.f:ClearAllPoints()
+  e.default(e.f)
+  local s = scaleOf(e.f)
+  if s ~= 1 and e.f.GetNumPoints and e.f:GetNumPoints() == 1 then
+    local p, rel, rp, x, y = e.f:GetPoint(1)
+    if p then e.f:ClearAllPoints(); e.f:SetPoint(p, rel, rp, (x or 0) / s, (y or 0) / s) end
+  end
 end
 
 local function save(e, point, rel, x, y)
@@ -31,7 +46,7 @@ end
 
 function M.Restore(e)
   local p = SG.db and SG.db.pos and SG.db.pos[e.key]
-  if p then setPos(e.f, p[1], p[2], p[3], p[4]) else e.f:ClearAllPoints(); e.default(e.f) end
+  if p then setPos(e.f, p[1], p[2], p[3], p[4]) else applyDefault(e) end
 end
 
 function M.Reset(e)
@@ -40,13 +55,14 @@ function M.Reset(e)
   if e.mover then M.UpdateMover(e) end
 end
 
--- a frame's (or the screen's) x, y at one of the nine points
+-- a frame's (or the screen's) x, y at one of the nine points, in UIParent's units
 local function pointXY(fr, p)
   local l, r, t, b = fr:GetLeft(), fr:GetRight(), fr:GetTop(), fr:GetBottom()
   if not (l and r and t and b) then return 0, 0 end
   local x = p:find("LEFT") and l or p:find("RIGHT") and r or (l + r) / 2
   local y = p:find("TOP") and t or p:find("BOTTOM") and b or (t + b) / 2
-  return x, y
+  local s = fr == UIParent and 1 or scaleOf(fr)
+  return x * s, y * s
 end
 
 local function currentPoint(e)
@@ -89,7 +105,7 @@ local function registerEUI()
     local spec = {
       key = "SG_" .. e.key, label = e.label, group = "Situational Gear", order = 900 + i, noResize = true,
       getFrame = function() return e.f end,
-      getSize = function() return e.f:GetWidth(), e.f:GetHeight() end,
+      getSize = function() local s = scaleOf(e.f); return (e.f:GetWidth() or 0) * s, (e.f:GetHeight() or 0) * s end,
       isHidden = function() return e.isHidden and e.isHidden() or false end,
       savePos = function(_, point, rel, x, y)
         save(e, point, rel, x, y)
@@ -176,7 +192,7 @@ function M.UpdateMover(e)
   local p = SG.db.pos and SG.db.pos[e.key]
   local point = currentPoint(e)
   local x, y
-  if p then x, y = p[3], p[4] else local _, _, _, px, py = e.f:GetPoint(1); x, y = round(px), round(py) end
+  if p then x, y = p[3], p[4] else local _, _, _, px, py = e.f:GetPoint(1); local s = scaleOf(e.f); x, y = round((px or 0) * s), round((py or 0) * s) end
   m.dot:ClearAllPoints()
   m.dot:SetPoint("CENTER", m, point, 0, 0)
   m.coords:SetText(string.format("%s  %d, %d", POINT_NAMES[point] or point, x, y))
@@ -201,13 +217,13 @@ local function buildMover(e)
   m:RegisterForClicks("LeftButtonUp")
   m.bg = S.Fill(m, C.bronze[1], C.bronze[2], C.bronze[3], 0.16)
   m.border = S.Border(m, C.bronze[1], C.bronze[2], C.bronze[3], 0.6)
-  m.name = S.Text(m, 11, C.text, true)
+  m.name = S.Text(m, 13, C.text, true)
   m.name:SetPoint("CENTER")
   m.name:SetText(e.label)
   m.dot = m:CreateTexture(nil, "OVERLAY")
   m.dot:SetTexture(S.WHITE); m.dot:SetSize(6, 6)
   m.dot:SetVertexColor(C.bronze[1], C.bronze[2], C.bronze[3], 1)
-  m.coords = S.Text(m, 11, C.beige, true)
+  m.coords = S.Text(m, 13, C.beige, true)
   m.coords:SetPoint("BOTTOMLEFT", m, "TOPLEFT", 0, 4)
 
   m:SetScript("OnMouseDown", function(self, button)
@@ -256,16 +272,16 @@ end
 ------------------------------------------------------------------ editor for the selected frame
 local function numberBox(parent, label)
   local holder = CreateFrame("Frame", nil, parent)
-  holder:SetSize(72, 24)
-  holder.label = S.Text(holder, 11, C.sub)
+  holder:SetSize(84, 28)
+  holder.label = S.Text(holder, 13, C.sub)
   holder.label:SetPoint("LEFT", 0, 0)
   holder.label:SetText(label)
   local b = CreateFrame("EditBox", nil, holder)
-  b:SetPoint("LEFT", 16, 0)
-  b:SetSize(56, 24)
+  b:SetPoint("LEFT", 20, 0)
+  b:SetSize(64, 28)
   b:SetAutoFocus(false)
   b:SetJustifyH("CENTER")
-  b:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 11, "")
+  b:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 13, "")
   b:SetTextColor(C.text[1], C.text[2], C.text[3])
   S.Fill(b, 1, 1, 1, 0.04)
   S.Border(b, 1, 1, 1, 0.10)
@@ -276,21 +292,22 @@ end
 
 local function buildEditor()
   editor = CreateFrame("Frame", "SituationalGearMoveEditor", UIParent)
-  editor:SetSize(232, 148)
+  editor:SetSize(272, 184)
   editor:SetFrameStrata("FULLSCREEN_DIALOG")
   editor:SetClampedToScreen(true)
   editor:EnableMouse(true)
+  S.Scaled(editor)
   S.Fill(editor, 18 / 255, 15 / 255, 12 / 255, 0.96)
   S.Border(editor, 1, 1, 1, 0.05)
 
-  editor.title = S.Text(editor, 12, C.text)
-  editor.title:SetPoint("TOPLEFT", 12, -12)
+  editor.title = S.Text(editor, 14, C.text)
+  editor.title:SetPoint("TOPLEFT", 16, -16)
 
   -- anchor point picker: the nine points as a 3x3 grid of small squares
   editor.points = {}
   local pick = CreateFrame("Frame", nil, editor)
   pick:SetSize(44, 44)
-  pick:SetPoint("TOPLEFT", 12, -36)
+  pick:SetPoint("TOPLEFT", 16, -44)
   S.Fill(pick, 1, 1, 1, 0.03)
   for i, p in ipairs(POINTS) do
     local b = CreateFrame("Button", nil, pick)
@@ -305,13 +322,13 @@ local function buildEditor()
     b:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
     editor.points[p] = b
   end
-  editor.anchorName = S.Text(editor, 11, C.sub)
-  editor.anchorName:SetPoint("TOPLEFT", pick, "BOTTOMLEFT", 0, -4)
+  editor.anchorName = S.Text(editor, 13, C.sub)
+  editor.anchorName:SetPoint("TOPLEFT", pick, "BOTTOMLEFT", 0, -6)
 
   editor.x = numberBox(editor, "X")
-  editor.x:SetPoint("TOPLEFT", 72, -36)
+  editor.x:SetPoint("TOPLEFT", 100, -40)
   editor.y = numberBox(editor, "Y")
-  editor.y:SetPoint("TOPLEFT", 72, -64)
+  editor.y:SetPoint("TOPLEFT", 100, -72)
   for _, h in ipairs({ editor.x, editor.y }) do
     h.box:SetScript("OnEnterPressed", function(self)
       self:ClearFocus()
@@ -324,20 +341,20 @@ local function buildEditor()
   end
 
   editor.snapSw = S.Switch(editor, function(v) SG.db.snap = v end)
-  editor.snapSw:SetPoint("TOPLEFT", 12, -100)
-  local sl = S.Text(editor, 11, C.sub); sl:SetPoint("LEFT", editor.snapSw, "RIGHT", 8, 0); sl:SetText("Snap")
+  editor.snapSw:SetPoint("TOPLEFT", 16, -116)
+  local sl = S.Text(editor, 13, C.sub); sl:SetPoint("LEFT", editor.snapSw, "RIGHT", 8, 0); sl:SetText("Snap")
   editor.gridSw = S.Switch(editor, function(v) SG.db.grid = v; if grid then grid:SetShown(v) end end)
-  editor.gridSw:SetPoint("TOPLEFT", 92, -100)
-  local gl = S.Text(editor, 11, C.sub); gl:SetPoint("LEFT", editor.gridSw, "RIGHT", 8, 0); gl:SetText("Grid")
+  editor.gridSw:SetPoint("TOPLEFT", 112, -116)
+  local gl = S.Text(editor, 13, C.sub); gl:SetPoint("LEFT", editor.gridSw, "RIGHT", 8, 0); gl:SetText("Grid")
 
   editor.reset = S.Button(editor, "Reset", 64)
-  editor.reset:SetPoint("BOTTOMRIGHT", -84, 12)
+  editor.reset:SetPoint("BOTTOMRIGHT", -88, 16)
   editor.reset:SetScript("OnClick", function() if selected then M.Reset(selected) end end)
   editor.done = S.Button(editor, "Done", 64)
-  editor.done:SetPoint("BOTTOMRIGHT", -12, 12)
+  editor.done:SetPoint("BOTTOMRIGHT", -16, 16)
   editor.done:SetScript("OnClick", function() SG:SetUnlocked(false) end)
-  local hint = S.Text(editor, 11, C.dim)
-  hint:SetPoint("TOPLEFT", 12, -124)
+  local hint = S.Text(editor, 13, C.dim)
+  hint:SetPoint("BOTTOMLEFT", 16, 24)
   hint:SetText("Shift: free drag")
 
   function editor:Fill(e, x, y, point)
@@ -374,11 +391,20 @@ function M.Register(f, key, label, default, opts)
   byKey[key] = e
   f:SetMovable(true)
   f:SetClampedToScreen(true)
+  S.Scaled(f)                                    -- Display > Size
   M.Restore(e)
   return e
 end
 
 function M.ResetKey(key) local e = byKey[key]; if e then M.Reset(e) end end
+
+-- after a Size change: every frame back on its spot, measured in screen units
+function M.RestoreAll()
+  for _, e in ipairs(entries) do
+    M.Restore(e)
+    if e.mover and e.mover:IsShown() then M.UpdateMover(e) end
+  end
+end
 
 -- wrappers kept for UI.lua / Label.lua
 function S.Movable(f, key, default, label, opts) return M.Register(f, key, label or key, default, opts) end

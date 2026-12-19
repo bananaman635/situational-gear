@@ -1,4 +1,4 @@
--- UI: the one alert. A slim bar at the top of the screen: item icon, its name, which bonus is on, and Equip.
+-- UI: the one alert. A bar beside the screen centre: item icon, its name, which bonus is on, and Equip.
 -- Shown only out of combat, only when something changed. Click Equip, right-click (or the x) for "not now",
 -- shift-click to never suggest that item again. Drag it anywhere while frames are unlocked (/sg > Display).
 local _, SG = ...
@@ -23,6 +23,7 @@ end
 local function itemName(item)
   return (item.link and item.link:match("%[(.-)%]")) or item.name or (item.data and item.data.n) or "?"
 end
+SG._alertItem = { icon = iconOf, name = itemName, quality = qualityOf }   -- for the raid boss list (RaidUI.lua)
 
 -- what to say under the name: the biome (or creature type) whose bonus is on
 local function reasonOf(rec, sit)
@@ -54,16 +55,19 @@ SG._alertReason = reasonOf
 ------------------------------------------------------------------ the frame
 -- default spot: the alert's centre 382 px right of and 7 px below the screen centre (EllesmereUI's coordinates)
 local DEFAULT_X, DEFAULT_Y = 382, -7
+-- size: 360x64. A 64 icon, then the panel 4 to its right: text 12 in from its edge, three lines (16 / 14 / 13)
+local W, H, GAP, PAD = 360, 64, 4, 12
+SG.ALERT_SIZE = { w = W, h = H, gap = GAP, pad = PAD }   -- the raid banner and pull prompt match it (RaidUI.lua)
 
 local function build()
   f = CreateFrame("Button", "SituationalGearPopup", UIParent)
-  f:SetSize(300, 48)
+  f:SetSize(W, H)
   f:SetFrameStrata("MEDIUM")
   f:RegisterForClicks("LeftButtonUp", "RightButtonUp")
   f:Hide()
 
   f.icon = f:CreateTexture(nil, "ARTWORK")
-  f.icon:SetSize(48, 48)
+  f.icon:SetSize(H, H)
   f.icon:SetPoint("LEFT")
   f.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
   local iconFrame = CreateFrame("Frame", nil, f)
@@ -82,18 +86,18 @@ local function build()
 
   -- notes: what happened, in the icon's corner (tick, back arrow, cross) or "+1" for several items
   f.mark = CreateFrame("Frame", nil, f)
-  f.mark:SetSize(16, 16)
+  f.mark:SetSize(20, 20)
   f.mark:SetPoint("BOTTOMRIGHT", f.icon, "BOTTOMRIGHT", 0, 0)
   f.mark:SetFrameLevel((f.flash:GetFrameLevel() or 1) + 1)
   S.Fill(f.mark, 0, 0, 0, 0.85)
-  f.mark.glyph = S.Glyph(f.mark, 10, "OVERLAY")
+  f.mark.glyph = S.Glyph(f.mark, 12, "OVERLAY")
   f.mark.glyph:SetPoint("CENTER")
-  f.mark.more = S.Text(f.mark, 11, C.text, true, "OVERLAY")
+  f.mark.more = S.Text(f.mark, 13, C.text, true, "OVERLAY")
   f.mark.more:SetPoint("CENTER")
   f.mark:Hide()
 
   f.panel = CreateFrame("Frame", nil, f)
-  f.panel:SetPoint("TOPLEFT", f.icon, "TOPRIGHT", 2, 0)
+  f.panel:SetPoint("TOPLEFT", f.icon, "TOPRIGHT", GAP, 0)
   f.panel:SetPoint("BOTTOMRIGHT")
   S.Fill(f.panel, 8 / 255, 6 / 255, 5 / 255, 0.88)
   -- notes leave on their own: this line along the bottom shows the time left (hover pauses it)
@@ -101,22 +105,23 @@ local function build()
   f.timer:SetTexture(S.WHITE)
   f.timer:SetVertexColor(C.bronze[1], C.bronze[2], C.bronze[3], 0.55)
   f.timer:SetPoint("BOTTOMLEFT")
-  f.timer:SetHeight(1)
+  f.timer:SetHeight(2)
   f.timer:Hide()
 
   -- Equip (text button on the right)
   f.swap = CreateFrame("Button", nil, f.panel)
   f.swap:SetPoint("TOPRIGHT", 0, 0)
   f.swap:SetPoint("BOTTOMRIGHT", 0, 0)
-  f.swap.text = S.Text(f.swap, 11, C.beige, true)
-  f.swap.text:SetPoint("RIGHT", -8, 0)
+  f.swap.text = S.Text(f.swap, 14, C.beige, true)
+  f.swap.text:SetPoint("RIGHT", -PAD, 0)
   -- "Equipped" fades in where "Equip" was
   f.swapFade = f.swap.text:CreateAnimationGroup()
   local fin = f.swapFade:CreateAnimation("Alpha")
   fin:SetFromAlpha(0); fin:SetToAlpha(1); fin:SetDuration(0.32); fin:SetSmoothing("OUT")
   f.swap.hl = S.Fill(f.swap, 1, 1, 1, 0.05, "BORDER"); f.swap.hl:Hide()
-  f.swap:SetScript("OnEnter", function(self) if not f.done then self.hl:Show() end end)
-  f.swap:SetScript("OnLeave", function(self) self.hl:Hide() end)
+  -- the x shows while the mouse is anywhere on the alert, Equip included (it takes the mouse from the alert)
+  f.swap:SetScript("OnEnter", function(self) if not f.done then self.hl:Show() end f.later:SetAlpha(1) end)
+  f.swap:SetScript("OnLeave", function(self) self.hl:Hide(); if not f:IsMouseOver() then f.later:SetAlpha(0) end end)
   f.swap:SetScript("OnClick", function()
     if f.done or f.sample then return end
     if f.note then SG:UndoNote(); return end
@@ -125,31 +130,32 @@ local function build()
     SG:AcceptPrompt()
   end)
 
-  -- not now: a small x, quiet until you hover the alert
+  -- not now: an x (12) in a 20 px target, quiet until you hover the alert
   f.later = CreateFrame("Button", nil, f.panel)
-  f.later:SetSize(16, 16)
-  f.later:SetPoint("TOPRIGHT", -2, -2)
-  f.later.glyph = S.Glyph(f.later, 8)
+  f.later:SetSize(20, 20)
+  f.later:SetPoint("TOPRIGHT", -4, -4)
+  f.later:SetFrameLevel((f.swap:GetFrameLevel() or 1) + 2)   -- above Equip, which shares its corner
+  f.later.glyph = S.Glyph(f.later, 12)
   f.later.glyph:SetPoint("CENTER")
-  S.SetGlyph(f.later.glyph, "CLOSE", false, C.dim)
+  S.SetGlyph(f.later.glyph, "CLOSE", false, C.sub)
   f.later:SetAlpha(0)
   f.later:SetScript("OnClick", function()
     if f.sample then return end
     if f.test or f.note then SG:HidePopup(true) else SG:DismissPrompt() end
   end)
   f.later:SetScript("OnEnter", function(self) self:SetAlpha(1); S.SetGlyph(self.glyph, "CLOSE", false, C.text) end)
-  f.later:SetScript("OnLeave", function(self) S.SetGlyph(self.glyph, "CLOSE", false, C.dim); if not f:IsMouseOver() then self:SetAlpha(0) end end)
+  f.later:SetScript("OnLeave", function(self) S.SetGlyph(self.glyph, "CLOSE", false, C.sub); if not f:IsMouseOver() then self:SetAlpha(0) end end)
 
-  f.name = S.Text(f.panel, 13, C.text, true)
-  f.name:SetPoint("TOPLEFT", 8, -5)
+  f.name = S.Text(f.panel, 16, C.text, true)
+  f.name:SetPoint("TOPLEFT", PAD, -8)
   f.name:SetPoint("RIGHT", f.swap, "LEFT", -8, 0)
   -- three lines: item name, the biome (light), and "bonus active" under it (grey), so nothing gets cut
   -- off when Equip turns into the wider "Equipped"
-  f.sub = S.Text(f.panel, 11, C.name, true)
-  f.sub:SetPoint("TOPLEFT", f.name, "BOTTOMLEFT", 0, -2)
+  f.sub = S.Text(f.panel, 14, C.name, true)
+  f.sub:SetPoint("TOPLEFT", f.name, "BOTTOMLEFT", 0, -4)
   f.sub:SetPoint("RIGHT", f.swap, "LEFT", -8, 0)
-  f.subTail = S.Text(f.panel, 11, C.sub, true)
-  f.subTail:SetPoint("TOPLEFT", f.sub, "BOTTOMLEFT", 0, -1)
+  f.subTail = S.Text(f.panel, 13, C.sub, true)
+  f.subTail:SetPoint("TOPLEFT", f.sub, "BOTTOMLEFT", 0, -2)
   f.subTail:SetPoint("RIGHT", f.swap, "LEFT", -8, 0)
 
   f:SetScript("OnEnter", function(self)
@@ -178,7 +184,7 @@ local function build()
       self.sample = true
       self.icon:SetTexture(134400)
       self.name:SetText("Situational Gear"); self.name:SetTextColor(C.text[1], C.text[2], C.text[3])
-      self.sub:SetText("Alert position"); self.subTail:SetText(""); self.swap.text:SetText(""); self.swap:SetWidth(8)
+      self.sub:SetText("Alert position"); self.subTail:SetText(""); self.swap.text:SetText(""); self.swap:SetWidth(PAD)
       self:SetAlpha(1)
       self:Show()
     elseif not on and self.sample then
@@ -211,7 +217,7 @@ driver:Hide()
 -- after the panel had already stopped. Whole-pixel steps keep panel and text moving together.
 local function place(dy)
   local b = motion.base
-  local px = SG.Style.FromPixels(1)
+  local px = SG.Style.FromPixels(1) / (f:GetScale() or 1)   -- one screen pixel in the alert's own units (Size)
   if px and px > 0 then dy = math.floor(dy / px + 0.5) * px end
   f:ClearAllPoints()
   f:SetPoint(b[1], b[2], b[3], b[4], b[5] + dy)
@@ -265,11 +271,12 @@ end
 local function leave(instant)
   if instant or not f:IsShown() then
     stopMotion(); f:Hide(); f:SetAlpha(1); f.leaving = nil
+    SG:Fire("ALERT_GONE")
     return
   end
   if f.leaving then return end
   f.leaving = true
-  startMotion("out", function() f:Hide(); f:SetAlpha(1); f.leaving = nil end)
+  startMotion("out", function() f:Hide(); f:SetAlpha(1); f.leaving = nil; SG:Fire("ALERT_GONE") end)
 end
 
 ------------------------------------------------------------------ public API (used by Swap.lua and Commands.lua)
@@ -282,6 +289,7 @@ function SG:ShowPopup(recs)
   if f.sample then stopMotion(); f:Hide() end
   f.sample, f.done, f.first, f.test = nil, nil, first, recs.test
   SG._clearNote()
+  if SG._hideRaidBanner then SG._hideRaidBanner() end   -- a bonus that is on goes before the raid boss banner
 
   f.icon:SetTexture(iconOf(first.item.id))
   f.name:SetText(itemName(first.item))
@@ -295,7 +303,7 @@ function SG:ShowPopup(recs)
 
   f.swap.text:SetText(#list > 1 and "Equip all" or "Equip")
   f.swap.text:SetTextColor(C.beige[1], C.beige[2], C.beige[3])
-  f.swap:SetWidth(math.floor((f.swap.text:GetStringWidth() or 32) + 16 + 0.5))
+  f.swap:SetWidth(math.floor((f.swap.text:GetStringWidth() or 32) + PAD * 2 + 0.5))
 
   if not wasShown and SG.db.sound and PlaySound then   -- one soft ping, only when it first appears
     pcall(PlaySound, (SOUNDKIT and SOUNDKIT.TELL_MESSAGE) or 3081)
@@ -312,7 +320,7 @@ function SG:PopupResult(ok)
   f.done = true
   f.swap.text:SetText("Equipped")
   f.swap.text:SetTextColor(C.green[1], C.green[2], C.green[3])
-  f.swap:SetWidth(math.floor((f.swap.text:GetStringWidth() or 48) + 16 + 0.5))
+  f.swap:SetWidth(math.floor((f.swap.text:GetStringWidth() or 48) + PAD * 2 + 0.5))
   f.swap.hl:Hide()
   if f.swapFade then f.swapFade:Stop(); f.swapFade:Play() end
   if f.flashAnim then f.flashAnim:Stop(); f.flashAnim:Play() end
@@ -384,6 +392,7 @@ function SG:ShowNote(note)
   local wasShown = f:IsShown()
   f.done, f.first = nil, { item = note.items[1] }
   SG._clearNote()
+  if SG._hideRaidBanner then SG._hideRaidBanner() end   -- the note takes the alert's spot
   f.note, f.test = note, note.test
 
   local first, n = note.items[1], #note.items
@@ -418,7 +427,7 @@ function SG:ShowNote(note)
 
   f.swap.text:SetText(note.undo and "Undo" or "")
   f.swap.text:SetTextColor(C.beige[1], C.beige[2], C.beige[3])
-  f.swap:SetWidth(note.undo and math.floor((f.swap.text:GetStringWidth() or 28) + 16 + 0.5) or 8)
+  f.swap:SetWidth(note.undo and math.floor((f.swap.text:GetStringWidth() or 28) + PAD * 2 + 0.5) or PAD)
 
   f.noteLeft = NOTE_TIME
   f.timer:SetWidth(f.panel:GetWidth() or 250)
@@ -439,7 +448,7 @@ function SG:UndoNote()
     f.swap.text:SetText(ok and "Undone" or "Can't undo")
     local c = ok and C.green or C.red
     f.swap.text:SetTextColor(c[1], c[2], c[3])
-    f.swap:SetWidth(math.floor((f.swap.text:GetStringWidth() or 48) + 16 + 0.5))
+    f.swap:SetWidth(math.floor((f.swap.text:GetStringWidth() or 48) + PAD * 2 + 0.5))
     f.swap.hl:Hide()
     if f.swapFade then f.swapFade:Stop(); f.swapFade:Play() end
     C_Timer.After(1.6, function() if f.note == note then f.done = nil; SG._clearNote(); leave() end end)
@@ -449,6 +458,9 @@ function SG:UndoNote()
 end
 
 function SG:NoteShown() return f and f.note and f:IsShown() and not f.leaving and true or false end
+
+-- the normal alert, a note, "Equipped" or the frame-moving sample is up: the raid boss banner waits (RaidUI.lua)
+function SG:AlertBusy() return f and f:IsShown() and not f.leaving and true or false end
 
 ------------------------------------------------------------------ test alerts
 -- Shows what the alert looks like with real item data, one biome after another (yours first).

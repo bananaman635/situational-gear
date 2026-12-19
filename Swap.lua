@@ -49,6 +49,8 @@ local function freeBagSlots()
   return n
 end
 
+SG.FreeBagSlots = freeBagSlots
+
 local VERIFY_DELAY = 0.5   -- the game moves the item a moment after the call
 
 -- Equips every swap in recs, then checks a moment later that each one actually went on
@@ -76,7 +78,9 @@ function SG:ApplyRecommendation(recs, done, quiet)
       SG.swap.skipped[#SG.swap.skipped + 1] = { rec = r, reason = "bags full" }
     else
       if needsRoom then free = free - 1 end
-      if r.replaces and not swappedOut()[r.slot] then
+      if r.set then
+        swappedOut()[r.slot] = nil      -- a gear set you put on yourself: nothing to offer back later
+      elseif r.replaces and not swappedOut()[r.slot] then
         swappedOut()[r.slot] = { id = r.replaces, link = r.replacesLink }  -- remember the original only once
       end
       if swappedOut()[r.slot] and swappedOut()[r.slot].id == r.item.id then swappedOut()[r.slot] = nil end -- swapping back

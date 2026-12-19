@@ -94,11 +94,20 @@ local function npcIDFromGUID(guid)
   return nil
 end
 
+-- Raid bosses: UnitIsBossMob is true for them and readable even where name and type are hidden
+-- (checked in Hyjal Summit). In dungeons it's false for bosses too, so this only ever helps in raids.
+local function isBoss()
+  if type(UnitIsBossMob) ~= "function" then return false end
+  local ok, v = pcall(UnitIsBossMob, "target")
+  return ok and Safe(v) == true
+end
+
 local function readTarget()
   local rawExists = UnitExists("target")
   local existsHidden = SG.IsSecret(rawExists)
   if not existsHidden and not rawExists then return nil end
   local t = {}
+  t.boss = isBoss()
   if existsHidden then -- a target exists, but the game hides who it is
     t.hidden = true
     return t
@@ -125,7 +134,7 @@ local function signature()
   return table.concat({
     tostring(ctx.ready), tostring(ctx.mapID), tostring(ctx.zoneAreaID), tostring(ctx.subAreaID),
     table.concat(ctx.biomeList, ","), tostring(ctx.inWater), tostring(ctx.inCombat),
-    t and table.concat({ tostring(t.typeID), tostring(t.hostile), tostring(t.npcID), tostring(t.group), tostring(t.hidden) }, ":") or "-",
+    t and table.concat({ tostring(t.typeID), tostring(t.hostile), tostring(t.npcID), tostring(t.group), tostring(t.hidden), tostring(t.boss) }, ":") or "-",
   }, "|")
 end
 
@@ -210,7 +219,7 @@ function SG:DescribeContext(short)
     elseif t.typeKey then what = t.typeKey
     else what = "type " .. tostring(t.typeID) end
     parts[#parts + 1] = string.format("target %s (%s%s%s)", t.name or "?", what,
-      t.group and (", group " .. t.group) or "", t.hostile == false and ", friendly" or "")
+      t.group and (", group " .. t.group) or "", t.hostile == false and ", friendly" or "") .. (t.boss and " [boss]" or "")
   end
   if not short then
     parts[#parts + 1] = string.format("[map %s, zoneArea %s, subArea %s%s]", tostring(ctx.mapID),

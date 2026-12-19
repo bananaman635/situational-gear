@@ -17,7 +17,7 @@ end
 
 local function build()
   f = CreateFrame("Frame", "SituationalGearLabel", UIParent)
-  f:SetSize(120, 16)
+  f:SetSize(140, 20)
   f:SetFrameStrata("LOW")
   -- hover for the full list, but never eat clicks meant for the world or the minimap
   if f.SetMouseClickEnabled and f.SetMouseMotionEnabled then
@@ -25,13 +25,13 @@ local function build()
   else
     f:EnableMouse(false)
   end
-  f.glyph = S.Glyph(f, 12)
+  f.glyph = S.Glyph(f, 14)
   f.glyph:SetPoint("LEFT", 0, 0)
-  f.text = S.Text(f, 12, C.text, true)
+  f.text = S.Text(f, 14, C.text, true)
   f.text:SetPoint("LEFT", f.glyph, "RIGHT", 4, 0)
   f.extra = {}
   for i = 1, MAX_EXTRA do
-    f.extra[i] = S.Glyph(f, 12)
+    f.extra[i] = S.Glyph(f, 14)
     f.extra[i]:SetPoint("LEFT", i == 1 and f.text or f.extra[i - 1], "RIGHT", i == 1 and 8 or 4, 0)
     f.extra[i]:Hide()
   end
@@ -65,10 +65,10 @@ function SG:UpdateLabel()
   if list[1] then
     S.SetGlyph(f.glyph, list[1], true)
     f.text:SetText(S.BiomeLabel(list[1]))
-    w = 16 + (f.text:GetStringWidth() or 100)
+    w = 18 + (f.text:GetStringWidth() or 100)
     for i = 2, math.min(#list, MAX_EXTRA + 1) do
       S.SetGlyph(f.extra[i - 1], list[i], true)
-      w = w + (i == 2 and 8 or 4) + 12
+      w = w + (i == 2 and 8 or 4) + 14
     end
   elseif SG:Unlocked() then
     f.glyph:Hide()

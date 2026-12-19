@@ -3,6 +3,12 @@
 --      - Baganator: through its corner-widget API (move or turn it off in Baganator's own icon settings too)
 --      - Blizzard bags and bag addons built on the standard container buttons (EllesmereUI Bags): found and badged
 --  * a line in the item's tooltip, which works with every bag addon
+--  * a "Bonus gear" button: click it to light up everything with a bonus (biome, creature, time of day...) in your
+--    bags and the bank, and dim the rest.
+--      - atrocityEssentials bags: an icon in its header, made with its own icon-button builder
+--      - EllesmereUI Bags: a round icon in its header row, built like its own
+--      - Baganator: an icon button in its bottom button row (its own template, styled by its current skin)
+--      - other bags: a small tab on top of the bag window
 local _, SG = ...
 local S = SG.Style
 local C = S.C
@@ -16,6 +22,19 @@ SG:Listen("INVENTORY_CHANGED", function(inv)
 end)
 
 local function dataOf(id) return id and (SG.Items[id] or byID[id]) end
+
+-- any bonus at all (biome, creature, enemy group, time of day...), bank items included
+local function hasBonus(id)
+  if not id then return false end
+  if dataOf(id) then return true end
+  for _, it in ipairs(SG.char and SG.char.bank and SG.char.bank.items or {}) do
+    if it.id == id and it.data then return true end
+  end
+  return false
+end
+SG.HasBonus = hasBonus
+
+SG.highlight = false     -- the Bonus gear tab is on (this session only)
 
 -- the glyph to show on an item: the biome you're in if the item is boosted there, else its first biome
 local function badgeBiome(id)
@@ -49,6 +68,34 @@ local function paint(b, id)
   return true
 end
 
+------------------------------------------------------------------ the highlight on one item button
+-- bronze edge on bonus gear, the rest dimmed; nothing when the highlight is off or the slot is empty
+-- host: the frame to draw over (the item button, or EllesmereUI Bags' text overlay on it). The marks are kept in
+-- SG's own table, never written onto the (secure) item button.
+local marks = setmetatable({}, { __mode = "k" })   -- host -> { edge = frame, dim = frame }
+SG._marks = marks
+local function applyMark(host, id, noDim)
+  local on = SG.highlight and id ~= nil
+  local bonus = on and hasBonus(id)
+  local m = marks[host]
+  if (bonus or on) and not m then m = {}; marks[host] = m end
+  if bonus and not m.edge then
+    m.edge = CreateFrame("Frame", nil, host)
+    m.edge:SetAllPoints()
+    m.edge:SetFrameLevel((host:GetFrameLevel() or 1) + 4)
+    S.Border(m.edge, C.bronze[1], C.bronze[2], C.bronze[3], 1, "OVERLAY")
+  end
+  if m and m.edge then m.edge:SetShown(bonus and true or false) end
+  local dim = on and not bonus and not noDim
+  if dim and not m.dim then
+    m.dim = CreateFrame("Frame", nil, host)
+    m.dim:SetAllPoints()
+    m.dim:SetFrameLevel((host:GetFrameLevel() or 1) + 3)
+    S.Fill(m.dim, 0, 0, 0, 0.68, "OVERLAY")
+  end
+  if m and m.dim then m.dim:SetShown(dim and true or false) end
+end
+
 ------------------------------------------------------------------ Baganator
 local BAGANATOR_ID = "situationalgear_biome"
 local function hasBaganator() return type(rawget(_G, "Baganator")) == "table" and Baganator.API and Baganator.API.RegisterCornerWidget end
@@ -56,11 +103,23 @@ local function hasBaganator() return type(rawget(_G, "Baganator")) == "table" an
 if hasBaganator() then
   pcall(Baganator.API.RegisterCornerWidget, "Biome bonus (Situational Gear)", BAGANATOR_ID,
     function(badge, details)
+      local btn = badge.sgButton   -- the item button (Baganator moves the badge between parents to hide it)
+      if btn then pcall(applyMark, btn, details and details.itemID) end   -- Baganator calls this for every item button
       if not details or not details.itemID then return nil end
-      return paint(badge, details.itemID)
+      if SG.highlight and hasBonus(details.itemID) and not badgeBiome(details.itemID) then
+        local g, colored = SG.BonusLabel(dataOf(details.itemID) or {})
+        S.SetGlyph(badge.glyph, g or "CHECK", colored, C.bronze)
+        badge.edge:SetColor(C.bronze[1], C.bronze[2], C.bronze[3], 1); badge.edge:Show()
+        badge:Show()
+        return true
+      end
+      local shown = paint(badge, details.itemID)
+      if shown and SG.highlight then badge.edge:SetColor(C.bronze[1], C.bronze[2], C.bronze[3], 1); badge.edge:Show() end
+      return shown
     end,
     function(button)
       local b = makeBadge(button)
+      b.sgButton = button
       b.padding = 0.5
       return b
     end,
@@ -71,6 +130,112 @@ local function refreshBaganator()
   if hasBaganator() and Baganator.API.RequestItemButtonsRefresh then
     local reason = Baganator.Constants and Baganator.Constants.RefreshReason and Baganator.Constants.RefreshReason.ItemWidgets
     pcall(Baganator.API.RequestItemButtonsRefresh, reason and { reason } or nil)
+  end
+end
+
+------------------------------------------------------------------ EllesmereUI Bags
+-- Its public overlay hook runs for every slot it paints (bags, bank, grid and list). Badges and the highlight are
+-- drawn on the button's text overlay and tracked here, as its notes ask.
+local function euiBags() return type(rawget(_G, "EUI_Bags")) == "table" and type(EUI_Bags.RegisterItemOverlayIcon) == "function" end
+local euiBadges = setmetatable({}, { __mode = "k" })   -- host -> badge
+local euiShown = setmetatable({}, { __mode = "k" })    -- host -> itemID or false, from the last paint
+local function euiPaint(btn, data)
+  local host = btn and rawget(btn, "_textOverlay")
+  if not host then return end
+  local id = data and data.info and Safe(data.info.itemID)
+  euiShown[host] = id or false
+  local b = euiBadges[host]
+  if id and badgeBiome(id) then
+    if not b then
+      b = makeBadge(host)
+      b:SetPoint("BOTTOMLEFT", 2, 2)
+      b:SetFrameLevel((host:GetFrameLevel() or 1) + 5)
+      euiBadges[host] = b
+    end
+    paint(b, id)
+  elseif b then
+    b:Hide()
+  end
+  applyMark(host, id or nil)
+end
+local function euiRepaint()   -- after the highlight or the biome changes: redo what's on screen from the last paint
+  for host, id in pairs(euiShown) do
+    if id and euiBadges[host] and badgeBiome(id) then paint(euiBadges[host], id) end
+    applyMark(host, id or nil)
+  end
+end
+if euiBags() then pcall(EUI_Bags.RegisterItemOverlayIcon, "SituationalGear", euiPaint) end
+SG.EUIPaint = euiPaint
+
+------------------------------------------------------------------ atrocityEssentials bags
+-- Its item buttons sit in a plain holder frame per slot. SG hooks its slot painter and draws the badge and the
+-- highlight on the holder, so nothing goes on its (secure) item buttons.
+local function aeBags()
+  local ae = rawget(_G, "atrocityEssentials")
+  if type(ae) ~= "table" or type(ae.GetModule) ~= "function" then return nil end
+  local ok, bg = pcall(ae.GetModule, ae, "Bags", true)
+  if ok and type(bg) == "table" and type(bg.Owns) == "function" and bg:Owns() then return bg end
+end
+SG.AEBags = aeBags
+local aeButtons = setmetatable({}, { __mode = "k" })   -- its item buttons: the walker leaves them alone
+local aeBadges = setmetatable({}, { __mode = "k" })    -- holder -> badge
+local aeShown = setmetatable({}, { __mode = "k" })     -- holder -> itemID or false, from its last paint
+local aeFaded = setmetatable({}, { __mode = "k" })     -- holders SG faded (gear without a bonus)
+local AE_FADE = 0.25                                     -- the same fade its search gives items that don't match
+-- gear without a bonus fades as a whole (icon, quality border, count), like a search miss in its own bags
+local function aeFade(holder, id)
+  local fade = SG.highlight and id and not hasBonus(id)
+  if fade then
+    holder:SetAlpha(AE_FADE)
+    aeFaded[holder] = true
+  elseif aeFaded[holder] then
+    aeFaded[holder] = nil
+    holder:SetAlpha(1)               -- its next paint puts its own search fade back if one is on
+  end
+end
+local function aePaint(view, rec)
+  local holder = type(rec) == "table" and rec.holder
+  if not holder then return end
+  if rec.btn then aeButtons[rec.btn] = true end
+  local r = rec.si and view.slots and view.slots[rec.si]
+  local id = r and r.bag == rec.bag and r.slot == rec.slot and Safe(r.itemID) or nil
+  aeShown[holder] = id or false
+  local b = aeBadges[holder]
+  if id and badgeBiome(id) then
+    if not b then
+      b = makeBadge(holder)
+      b:SetPoint("BOTTOMLEFT", 2, 2)
+      b:SetFrameLevel((holder:GetFrameLevel() or 1) + 5)
+      aeBadges[holder] = b
+    end
+    paint(b, id)
+  elseif b then
+    b:Hide()
+  end
+  applyMark(holder, id, true)
+  aeFade(holder, id)
+end
+SG.AEPaint = aePaint
+local aeHooked
+local function hookAE()
+  local bg = aeBags()
+  if aeHooked or not bg or type(bg.PaintSlot) ~= "function" then return end
+  aeHooked = true
+  hooksecurefunc(bg, "PaintSlot", function(view, rec) pcall(aePaint, view, rec) end)   -- the bank view uses it too
+end
+local function aeRepaint()
+  local unfaded = false
+  for holder, id in pairs(aeShown) do
+    if id and aeBadges[holder] and badgeBiome(id) then paint(aeBadges[holder], id) end
+    applyMark(holder, id or nil, true)
+    if aeFaded[holder] and not SG.highlight then unfaded = true end
+    aeFade(holder, id or nil)
+  end
+  if unfaded then   -- let it repaint, so a search it has running fades its own misses again
+    local bg = aeBags()
+    for _, v in ipairs({ bg, bg and rawget(bg, "bank") }) do
+      if v and type(v.RequestSearch) == "function" then pcall(v.RequestSearch, v) end
+    end
   end
 end
 
@@ -142,9 +307,28 @@ local function badgeButton(btn)
   paint(btn.sgBadge, id)
 end
 
+-- the Bonus gear highlight on a standard container button
+local function markButton(btn)
+  local id
+  if SG.highlight and btn:IsVisible() then
+    local bag, slot = bagSlotOf(btn)
+    local info = bag and C_Container.GetContainerItemInfo(bag, slot)
+    id = info and Safe(info.itemID)
+    if id and not iconMatches(btn, info) then id = nil end
+  end
+  applyMark(btn, id)
+end
+
+local refreshTab   -- defined below
 local function refreshButtons(find)
   if find then findButtons() end
-  for btn in pairs(buttons) do pcall(badgeButton, btn) end
+  local eui = euiBags()
+  for btn in pairs(buttons) do
+    if not (eui and rawget(btn, "_textOverlay")) and not aeButtons[btn] then pcall(badgeButton, btn); pcall(markButton, btn) end
+  end
+  if eui then euiRepaint() end
+  if aeHooked then aeRepaint() end
+  if refreshTab then pcall(refreshTab) end
 end
 
 ------------------------------------------------------------------ keeping badges current
@@ -162,6 +346,308 @@ end
 
 function SG:RefreshBadges() queue(true) end
 
+-- the visible item button showing bag/slot (Blizzard and standard-button bag addons; nil for Baganator's own)
+local function visibleButton(bag, slot)
+  for btn in pairs(buttons) do
+    if btn.IsVisible and btn:IsVisible() then
+      local b, s = bagSlotOf(btn)
+      if b == bag and s == slot then return btn end
+    end
+  end
+end
+function SG.ContainerButton(bag, slot)
+  findButtons()
+  return visibleButton(bag, slot)
+end
+
+------------------------------------------------------------------ the Bonus gear tab on the bag window
+-- the top-level frame (a child of UIParent) holding this button
+local function topFrame(btn)
+  local fr, guard = btn, 0
+  while fr and fr.GetParent and guard < 20 do
+    local p = fr:GetParent()
+    if not p or p == UIParent then return fr end
+    fr, guard = p, guard + 1
+  end
+end
+SG.TopFrame = topFrame
+
+-- your bag window: found through one of your bag slots' buttons, else the default bags
+local function bagWindow()
+  for bag = 0, (NUM_BAG_SLOTS or 4) do
+    for slot = 1, (Safe(C_Container.GetContainerNumSlots(bag)) or 0) do
+      local btn = visibleButton(bag, slot)
+      if btn then return topFrame(btn) end
+    end
+  end
+  for _, name in ipairs({ "ContainerFrameCombinedBags", "ContainerFrame1" }) do
+    local fr = rawget(_G, name)
+    if fr and fr.IsVisible and fr:IsVisible() then return fr end
+  end
+end
+
+local tab, bagButton, euiButton, aeButton
+function SG:SetHighlight(on)
+  SG.highlight = on and true or false
+  if tab then tab:Paint() end
+  if aeButton then aeButton:Paint() end
+  if bagButton then bagButton:Paint() end
+  if euiButton then euiButton:Paint() end
+  refreshButtons(false)
+  refreshBaganator()
+end
+
+local function makeTab()
+  tab = CreateFrame("Button", "SituationalGearBagTab", UIParent)
+  tab:SetHeight(28)
+  tab:SetFrameStrata("HIGH")
+  tab.bg = S.Fill(tab, 18 / 255, 15 / 255, 12 / 255, 0.97, "BACKGROUND")
+  tab.hl = S.Fill(tab, 1, 1, 1, 0.05, "BORDER"); tab.hl:Hide()
+  tab.border = S.Border(tab, 1, 1, 1, 0.08)
+  tab.glyph = S.Glyph(tab, 14)
+  tab.glyph:SetPoint("LEFT", 12, 0)
+  tab.text = S.Text(tab, 13, C.name)
+  tab.text:SetPoint("LEFT", tab.glyph, "RIGHT", 8, 0)
+  tab.text:SetText("Bonus gear")
+  tab:SetWidth(math.floor((tab.text:GetStringWidth() or 60) + 56 + 0.5))
+  function tab:Paint()
+    local on = SG.highlight
+    if on then
+      self.bg:SetVertexColor(C.bronze[1], C.bronze[2], C.bronze[3], 0.28)
+      self.border:SetColor(C.bronze[1], C.bronze[2], C.bronze[3], 0.6)
+    else
+      self.bg:SetVertexColor(18 / 255, 15 / 255, 12 / 255, 0.97)
+      self.border:SetColor(1, 1, 1, 0.08)
+    end
+    local c = on and { 1, 1, 1 } or C.name
+    self.text:SetTextColor(c[1], c[2], c[3])
+    S.SetGlyph(self.glyph, "NIGHT", false, c)
+  end
+  tab:SetScript("OnClick", function() SG:SetHighlight(not SG.highlight) end)
+  tab:SetScript("OnEnter", function(self)
+    self.hl:Show()
+    if GameTooltip then
+      GameTooltip:SetOwner(self, "ANCHOR_TOPRIGHT")
+      GameTooltip:SetText("Bonus gear")
+      GameTooltip:AddLine("Light up gear with a biome, creature or time of day bonus", C.sub[1], C.sub[2], C.sub[3], true)
+      GameTooltip:Show()
+    end
+  end)
+  tab:SetScript("OnLeave", function(self) self.hl:Hide(); if GameTooltip then GameTooltip:Hide() end end)
+  tab:Paint()
+  tab:Hide()
+end
+
+-- Baganator: an icon button in its bottom row, made from its own template so its skin styles it like the others
+------------------------------------------------------------------ atrocityEssentials bags: an icon in its header
+-- Made with its own icon-button builder (same plate, size, hover and tooltip as its view / bags / keyring icons),
+-- placed after them on the left; tinted in its accent colour while on, like its keyring icon.
+local function aeAccent()
+  local ae = rawget(_G, "atrocityEssentials")
+  local ns = ae and ae.NS
+  if ns and type(ns.ResolveAccent) == "function" then
+    local ok, r, g, b = pcall(ns.ResolveAccent, ns)
+    if ok and r then return r, g, b end
+  end
+  return C.bronze[1], C.bronze[2], C.bronze[3]
+end
+
+local function placeAEButton()
+  local bg, b = aeBags(), aeButton
+  if not bg or not b then return end
+  local want = SG.db and SG.db.bagTab ~= false
+  b:SetShown(want)
+  local anchor
+  for _, k in ipairs({ "keyringBtn", "reagentBtn", "bagsBtn", "viewBtn" }) do
+    local f = rawget(bg, k)
+    if f and f.IsShown and f:IsShown() then anchor = f; break end
+  end
+  if not anchor then return end
+  b:ClearAllPoints()
+  b:SetPoint("LEFT", anchor, "RIGHT", 3, 0)
+end
+
+function SG.SetupAEButton()
+  local bg = aeBags()
+  if aeButton or not bg or type(bg.IconButton) ~= "function" or not rawget(bg, "header") then return aeButton end
+  local ok, b = pcall(bg.IconButton, bg.header, S.MEDIA .. "NIGHT", "Bonus gear", function() SG:SetHighlight(not SG.highlight) end)
+  if not ok or not b then return nil end
+  b._tip = function(self)
+    GameTooltip:SetText("Bonus gear", 1, 1, 1)
+    GameTooltip:AddLine(SG.highlight and "Click to show everything again."
+      or "Light up gear with a biome, creature or time of day bonus.", 0.68, 0.68, 0.68, true)
+  end
+  function b:Paint()
+    self._on = SG.highlight or nil
+    if self.tex then
+      if SG.highlight then self.tex:SetVertexColor(aeAccent()) else self.tex:SetVertexColor(0.85, 0.85, 0.85) end
+    end
+  end
+  b:Paint()
+  aeButton = b
+  for _, fn in ipairs({ "UpdateKeyringButton", "UpdateReagentButton", "UpdateViewButton" }) do
+    if type(bg[fn]) == "function" then hooksecurefunc(bg, fn, placeAEButton) end
+  end
+  if bg.win and bg.win.HookScript then
+    bg.win:HookScript("OnShow", placeAEButton)
+    bg.win:HookScript("OnHide", function() if SG.highlight then SG:SetHighlight(false) end end)   -- bags closed
+  end
+  placeAEButton()
+  return b
+end
+
+------------------------------------------------------------------ EllesmereUI Bags: an icon in its header row
+-- Built like its own header icons on Forever (Protect, Keyring): a dark disc, the icon, the gold bag-slot rim;
+-- tinted in your EllesmereUI accent while on. Placed left of its other icons after each of its header layouts.
+local function placeEuiButton()
+  local b, header = euiButton, EUI_Bags._bagsBtn and EUI_Bags._bagsBtn:GetParent()
+  if not b or not header then return end
+  local want = SG.db and SG.db.bagTab ~= false
+  b:SetShown(want)
+  if not want then return end
+  local search = EUI_Bags._searchBox
+  local edge
+  if search and search.GetNumPoints and search:GetNumPoints() >= 2 then
+    local _, rel = search:GetPoint(2)          -- Forever: the search box runs up to the leftmost icon
+    edge = rel
+  end
+  edge = edge or rawget(EUI_Bags, "_hdrEdge") or EUI_Bags._bagsBtn
+  if edge == b then return end
+  b:ClearAllPoints()
+  b:SetPoint("RIGHT", edge, "LEFT", -6, 0)
+  if search and search.GetNumPoints and search:GetNumPoints() >= 2 then
+    search:SetPoint("RIGHT", b, "LEFT", -6, 0)
+  else
+    EUI_Bags._hdrEdge = b
+    if EUI_Bags.FitHeaderText then pcall(EUI_Bags.FitHeaderText, EUI_Bags) end
+  end
+end
+
+function SG.SetupEllesmereButton()
+  if euiButton or not euiBags() or not EUI_Bags._bagsBtn or type(EUI_Bags.SyncHeaderIcons) ~= "function" then return euiButton end
+  local EUI = rawget(_G, "EllesmereUI")
+  local b = CreateFrame("Button", "SituationalGearEUIButton", EUI_Bags._bagsBtn:GetParent())
+  b:SetSize(22, 22)
+  b:SetAlpha(0.9)
+  local disc = b:CreateTexture(nil, "BACKGROUND")
+  disc:SetColorTexture(0.26, 0.23, 0.2)
+  disc:SetSize(18, 18)
+  disc:SetPoint("CENTER", -1, 1)
+  local mask = b.CreateMaskTexture and b:CreateMaskTexture()
+  if mask then
+    mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+    mask:SetAllPoints(disc)
+    disc:AddMaskTexture(mask)
+  end
+  b.icon = b:CreateTexture(nil, "ARTWORK")
+  b.icon:SetTexture(S.MEDIA .. "NIGHT")
+  b.icon:SetSize(12, 12)
+  b.icon:SetPoint("CENTER", -1, 1)
+  local rim = b:CreateTexture(nil, "OVERLAY")
+  rim:SetAtlas("bag-border")
+  rim:SetSize(24, 24)
+  rim:SetPoint("CENTER")
+  function b:Paint()
+    if SG.highlight and EUI and EUI.GetAccentColor then self.icon:SetVertexColor(EUI.GetAccentColor())
+    else self.icon:SetVertexColor(1, 1, 1) end
+  end
+  local tip = "Bonus gear: light up gear with a biome, creature or time of day bonus. Click again to turn it off."
+  b:SetScript("OnEnter", function(self)
+    self:SetAlpha(1)
+    if EUI and EUI.ShowWidgetTooltip then EUI.ShowWidgetTooltip(self, tip) end
+  end)
+  b:SetScript("OnLeave", function(self)
+    self:SetAlpha(0.9)
+    if EUI and EUI.HideWidgetTooltip then EUI.HideWidgetTooltip() end
+  end)
+  b:SetScript("OnClick", function()
+    if EUI and EUI.HideWidgetTooltip then EUI.HideWidgetTooltip() end
+    SG:SetHighlight(not SG.highlight)
+  end)
+  b:SetScript("OnDoubleClick", function() end)   -- a double-click is one press, like its own icons
+  b:Paint()
+  euiButton = b
+  hooksecurefunc(EUI_Bags, "SyncHeaderIcons", placeEuiButton)
+  EUI_Bags:HookScript("OnHide", function() if SG.highlight then SG:SetHighlight(false) end end)   -- bags closed
+  if not InCombatLockdown() then pcall(EUI_Bags.SyncHeaderIcons, EUI_Bags) end
+  placeEuiButton()
+  return b
+end
+
+function SG.SetupBaganatorButton()
+  if euiBags() or aeBags() then return nil end            -- EllesmereUI Bags draws the bags: its own header gets the button
+  if bagButton or not hasBaganator() or type(Baganator.API.RegisterRegion) ~= "function" then return bagButton end
+  local ok, b = pcall(CreateFrame, "Button", "SituationalGearBaganatorButton", UIParent, "BaganatorTooltipIconButtonTemplate")
+  if not ok or not b then return nil end
+  b.Icon = b:CreateTexture(nil, "ARTWORK")
+  b.Icon:SetSize(14, 14)
+  b.Icon:SetPoint("CENTER")
+  b.Icon:SetTexture(S.MEDIA .. "NIGHT")
+  b.tooltipHeader = "Bonus gear"
+  b.tooltipText = "Light up gear with a biome, creature or time of day bonus. Click again to turn it off."
+  function b:Paint()
+    local on = SG.highlight
+    local c = on and C.bronze or { 1, 1, 1 }
+    self.Icon:SetVertexColor(c[1], c[2], c[3], 1)
+    if on then self:LockHighlight() else self:UnlockHighlight() end
+  end
+  b:SetScript("OnClick", function() SG:SetHighlight(not SG.highlight) end)
+  b:HookScript("OnHide", function() if SG.highlight then SG:SetHighlight(false) end end)   -- bags closed: start fresh
+  if Baganator.Skins and Baganator.Skins.AddFrame then pcall(Baganator.Skins.AddFrame, "IconButton", b, { "situationalgear" }) end
+  b:Paint()
+  b:SetShown(SG.db and SG.db.bagTab ~= false)
+  if not pcall(Baganator.API.RegisterRegion, "Situational Gear", "situationalgear_bonus", "backpack", "bottom_left", b) then
+    b:Hide(); return nil
+  end
+  bagButton = b
+  if Baganator.API.RequestLayoutUpdate then pcall(Baganator.API.RequestLayoutUpdate) end
+  return b
+end
+
+-- shows the tab on top of the bag window while it's open (bags other than Baganator)
+function refreshTab()
+  if aeBags() then
+    hookAE()
+    if not aeButton then pcall(SG.SetupAEButton) end
+    if aeButton and aeButton:IsShown() ~= (SG.db and SG.db.bagTab ~= false) then placeAEButton() end
+    if tab then tab:Hide() end
+    return
+  end
+  if euiBags() then
+    if not euiButton and EUI_Bags._bagsBtn and not InCombatLockdown() then pcall(SG.SetupEllesmereButton) end
+    if euiButton and euiButton:IsShown() ~= (SG.db and SG.db.bagTab ~= false) and not InCombatLockdown() then
+      if SG.db.bagTab ~= false then placeEuiButton() else euiButton:Hide(); pcall(EUI_Bags.SyncHeaderIcons, EUI_Bags) end
+    end
+    if tab then tab:Hide() end
+    return
+  end
+  if bagButton then   -- Baganator has its own button; follow the Display switch
+    local want = SG.db and SG.db.bagTab ~= false
+    if bagButton:IsShown() ~= want then
+      bagButton:SetShown(want)
+      if Baganator.API.RequestLayoutUpdate then pcall(Baganator.API.RequestLayoutUpdate) end
+    end
+    if tab then tab:Hide() end
+    return
+  end
+  if not SG.db or SG.db.bagTab == false or InCombatLockdown() then if tab then tab:Hide() end return end
+  local win = bagWindow()
+  if not win then
+    if tab then tab:Hide() end
+    if SG.highlight and not (SG.bank and SG.bank.open) then SG.highlight = false end   -- bags closed: start fresh next time
+    return
+  end
+  if not tab then makeTab() end
+  if tab.win ~= win then
+    tab:ClearAllPoints()
+    tab:SetPoint("BOTTOMRIGHT", win, "TOPRIGHT", -8, 0)
+    tab.win = win
+  end
+  tab:Paint()
+  tab:Show()
+end
+SG.RefreshBagTab = function() refreshTab() end
+
 SG:On("BAG_UPDATE_DELAYED", function() queue(false) end)
 SG:Listen("INVENTORY_CHANGED", function() queue(false) end)
 SG:Listen("CONTEXT_CHANGED", function() queue(false) end)   -- the coloured edge follows the biome you're in
@@ -178,10 +664,14 @@ local function hookOpeners()
 end
 SG:On("PLAYER_LOGIN", function()
   C_Timer.After(1, hookOpeners)
+  C_Timer.After(0, function() pcall(SG.SetupBaganatorButton) end)
+  C_Timer.After(0.5, function() if not InCombatLockdown() then pcall(SG.SetupEllesmereButton) end end)
+  C_Timer.After(0.5, function() hookAE(); pcall(SG.SetupAEButton) end)
   -- bag addons re-lay their slots without an event (search, sorting, categories): a cheap look once a second
   if C_Timer.NewTicker then
     C_Timer.NewTicker(1, function()
-      if not InCombatLockdown() and SG.db and SG.db.bagBadges then refreshButtons(false) end
+      if InCombatLockdown() or not SG.db then return end
+      if SG.db.bagBadges or SG.highlight then refreshButtons(false) else pcall(refreshTab) end
     end)
   end
 end)
@@ -193,6 +683,7 @@ do
   end
 end
 SG:On("BANKFRAME_OPENED", function() queue(true) end)
+SG:On("PLAYER_REGEN_DISABLED", function() if tab then tab:Hide() end end)
 
 ------------------------------------------------------------------ tooltip line (any bag addon, links, character pane)
 local function glyphTag(key)
