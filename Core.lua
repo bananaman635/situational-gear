@@ -23,6 +23,7 @@ local DEFAULTS = {
   size = 100,         -- Display > Size: everything SG draws at 100, 115 or 130 %
   targetTypes = "raids", -- creature-type bonuses: "raids" (raid bosses, through the raid button) or "world" (also
                          -- elites, rares and world bosses you target in the open world)
+  bossLog = {},       -- [encounterID] = { n = name, z = raid, c = pulls, last = date }: raid bosses pulled whose type SG doesn't know (/sg bosses)
 }
 
 function SG:Print(fmt, ...)

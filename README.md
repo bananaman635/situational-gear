@@ -37,7 +37,9 @@ Type `/sg` (or Esc > Options > AddOns > Situational Gear > Open settings):
 - **Gear guide:** every item with a biome or creature-type bonus, grouped by biome or creature type, with its bonus and where it comes from (boss and zone, quest, vendor, reputation, crafting). Search by item, boss or zone. Shows which ones you already have.
 - **Ignored items:** items SG never suggests, with Allow again.
 
+**Boss log:** `/sg bosses` lists the raid bosses you pulled whose creature type SG doesn't know yet (name, raid and encounter ID). Check each one's type in its tooltip and send the Beasts, Demons and Elementals in, so they get a potion at the pull too. `/sg bosses clear` empties it.
+
 `/sg help` lists the chat commands. You never need them.
 
 ## Credits
-Biome and area data from the WoW: Forever game files. Item data from [wowsims/forever](https://github.com/wowsims/forever) (MIT). Raid boss creature types from [cmangos classic-db](https://github.com/cmangos/classic-db) (GPL-3.0) and Wowhead's Forever database.
+Biome and area data from the WoW: Forever game files. Item data from [wowsims/forever](https://github.com/wowsims/forever) (MIT). Raid boss creature types (for the potion at the pull) are kept by hand from the bosses themselves, checked in game.

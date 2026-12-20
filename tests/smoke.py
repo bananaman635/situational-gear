@@ -1710,6 +1710,10 @@ run('local ub = UnitIsBossMob; UnitIsBossMob = nil; RAIDTRASH(); RAIDBOSS(); Uni
 check("game without UnitIsBossMob: no banner, no error", not raidup())
 run('CLICK(SG_NS._optionsUI.pullPotions); W.target = nil; FIRE("PLAYER_TARGET_CHANGED"); RUN_TIMERS(); RUN_TIMERS()')
 check("(potions back on)", L.eval("SG_NS.db.pullPotions") is True and L.eval("POT(250955):IsShown()") is True)
+# the hand-kept boss list: only bosses a slaying potion works on, 14 of them
+check("boss list: 14 bosses, every one a type with a slaying potion",
+      L.eval("(function() local n, ok = 0, true; for _, t in pairs(SG_NS.RaidBosses) do n = n + 1; local f = false; "
+             "for _, d in pairs(SG_NS.Consumables) do if d.t == t then f = true end end; ok = ok and f end; return n == 14 and ok end)()") is True)
 # at the pull: the game names the encounter, so the potion is known
 run('BLOCKED = {}; FIRE("PLAYER_REGEN_DISABLED"); W.combat = true; FIRE("ENCOUNTER_START", 3338, "Old Gloomlurker", 14, 20); RUN_TIMERS()')
 P = "SituationalGearPullPrompt"
@@ -1731,6 +1735,30 @@ run('FIRE("ENCOUNTER_START", 3338, "Old Gloomlurker", 14, 20); FIRE("ENCOUNTER_E
 check("...or when the fight ends", L.eval(f"{P}:IsShown()") is False)
 run('FIRE("ENCOUNTER_START", 3337, "Bandalar, Summit Guardian", 14, 20)')
 check("Humanoid boss (no slaying potion for it): nothing", L.eval(f"{P}:IsShown()") is False)
+# the boss log: a boss on neither list is noted (name, raid, encounter ID), a known one isn't
+check("boss log: an unknown boss is noted with its name, raid and pull count",
+      L.eval("SG_NS.db.bossLog[3337] and SG_NS.db.bossLog[3337].n") == "Bandalar, Summit Guardian"
+      and L.eval("SG_NS.db.bossLog[3337].z") == "x" and L.eval("SG_NS.db.bossLog[3337].c") == 1)
+check("...a boss on the potion list isn't", L.eval("SG_NS.db.bossLog[3338]") is None)
+run('FIRE("ENCOUNTER_START", 1084, "Onyxia", 14, 20); FIRE("ENCOUNTER_START", 3337, "Bandalar, Summit Guardian", 14, 20); FIRE("ENCOUNTER_START", 3488, SECRET, 14, 20)')
+check("...nor one known to need no potion (Onyxia)", L.eval("SG_NS.db.bossLog[1084]") is None)
+check("...the same boss again counts up", L.eval("SG_NS.db.bossLog[3337].c") == 2)
+check("...a hidden name: the encounter ID is still kept, the name isn't", L.eval("SG_NS.db.bossLog[3488] ~= nil") is True and L.eval("SG_NS.db.bossLog[3488].n") is None)
+run('SECRET_ID = SECRET; FIRE("ENCOUNTER_START", SECRET, "Hidden", 14, 20)')
+check("...a hidden encounter ID: nothing kept, no error", L.eval("#SG_NS.UnlistedBosses()") == 2)
+run('OUT = {}')
+G.SlashCmdList.SITUATIONALGEAR("bosses")
+_bl = [L.eval(f"OUT[{i}]") for i in range(1, 5)]
+check("/sg bosses prints each boss with its raid, encounter ID and pulls",
+      _bl[1] == "  Bandalar, Summit Guardian (x, encounter 3337) - pulled 2 times" and _bl[2] == "  Unknown boss (x, encounter 3488) - pulled 1 time"
+      and "slaying potion" in (_bl[3] or ""), _bl)
+check("/sg bosses lists both", L.eval("SG_NS.UnlistedBosses()[1].id") == 3337 and L.eval("SG_NS.UnlistedBosses()[2].id") == 3488)
+run('SG_NS.RaidBosses[3488] = 3')
+check("...one added to the list drops out", L.eval("#SG_NS.UnlistedBosses()") == 1)
+run('SG_NS.RaidBosses[3488] = nil')
+G.SlashCmdList.SITUATIONALGEAR("bosses clear")
+check("/sg bosses clear empties it", L.eval("#SG_NS.UnlistedBosses()") == 0 and L.eval("next(SG_NS.db.bossLog)") is None)
+G.SlashCmdList.SITUATIONALGEAR("bosses")
 run('SG_NS.db.pullPotions = false; FIRE("ENCOUNTER_START", 3338, "Old Gloomlurker", 14, 20)')
 check("Potions at the pull off: nothing", L.eval(f"{P}:IsShown()") is False)
 run('SG_NS.db.pullPotions = true; INV.counts[250954] = 0; FIRE("ENCOUNTER_START", 3338, "Old Gloomlurker", 14, 20)')

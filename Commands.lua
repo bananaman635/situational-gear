@@ -39,6 +39,7 @@ local function help()
   print("  /sg ignore <item>  - never suggest that item (shift-click Equip on the alert does the same); /sg unignore <item>")
   print("  /sg slot trinket top|bottom|auto  - which trinket comes off when SG swaps one in (same for ring)")
   print("  /sg auto on|off  - let SG equip the best gear itself, out of combat (default off)")
+  print("  /sg bosses  - raid bosses you pulled whose type SG doesn't know yet (/sg bosses clear empties it)")
   print("  /sg about  - version, data build and credits")
 end
 
@@ -133,6 +134,13 @@ SlashCmdList.SITUATIONALGEAR = function(msg)
     elseif rest:lower() == "pull" then
       if not SG:TestPullPrompt() then SG:Print("no slaying potions in the data to show") end
     elseif not SG:TestAlert() then SG:Print("no biome items in the data to show") end
+  elseif cmd == "bosses" then
+    if rest:lower() == "clear" then
+      wipe(SG.db.bossLog)
+      SG:Print("boss log emptied")
+    else
+      SG:PrintBossLog()
+    end
   elseif cmd == "groups" then
     SG:Print("enemy groups: %s", groupList())
   elseif cmd == "about" then

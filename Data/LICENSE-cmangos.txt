@@ -1,2 +1,0 @@
-Creature types and spawn counts in Dungeons.lua are derived from cmangos classic-db
-https://github.com/cmangos/classic-db (GPL-3.0). See https://www.gnu.org/licenses/gpl-3.0.html

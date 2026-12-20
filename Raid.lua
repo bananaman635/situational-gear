@@ -252,3 +252,50 @@ SG:On("ENCOUNTER_END", function()
   schedule()
 end)
 SG:On("PLAYER_REGEN_ENABLED", function() schedule() end)
+
+------------------------------------------------------------------ the boss log (/sg bosses)
+-- At the pull the game names the encounter (readable). A raid boss that's on neither list in Data/RaidBosses.lua
+-- gets a line: its name, raid and encounter ID, so its type can be checked and added. Only that readable
+-- encounter info is kept; the boss's type is never read.
+local function today() return type(date) == "function" and date("%Y-%m-%d") or nil end
+
+function SG.LogBoss(encounterID, encounterName)
+  local id = SG.Safe(encounterID)
+  if type(id) ~= "number" or not SG.db or not SG.InRaid() then return end
+  if SG.RaidBosses[id] or SG.RaidBossesNoPotion[id] then return end
+  local log = SG.db.bossLog
+  local e = log[id] or {}
+  log[id] = e
+  local name = SG.Safe(encounterName)
+  if type(name) == "string" and name ~= "" then e.n = name end
+  local raid = SG.Safe((GetInstanceInfo()))
+  if type(raid) == "string" and raid ~= "" then e.z = raid end
+  e.c = (e.c or 0) + 1
+  e.last = today() or e.last
+end
+
+-- still unknown: logged, and not added to either list since
+function SG.UnlistedBosses()
+  local out = {}
+  for id, e in pairs(SG.db and SG.db.bossLog or {}) do
+    if not (SG.RaidBosses[id] or SG.RaidBossesNoPotion[id]) then out[#out + 1] = { id = id, n = e.n, z = e.z, c = e.c or 1, last = e.last } end
+  end
+  table.sort(out, function(a, b) if (a.z or "") ~= (b.z or "") then return (a.z or "") < (b.z or "") end return a.id < b.id end)
+  return out
+end
+
+function SG:PrintBossLog()
+  local list = SG.UnlistedBosses()
+  if #list == 0 then
+    SG:Print("no unlisted raid bosses pulled yet. SG notes every raid boss you pull whose type it doesn't know.")
+    return
+  end
+  SG:Print("raid bosses you pulled whose type SG doesn't know yet:")
+  for _, e in ipairs(list) do
+    print(string.format("  %s (%s, encounter %d) - pulled %d time%s%s", e.n or "Unknown boss", e.z or "unknown raid", e.id,
+      e.c, e.c == 1 and "" or "s", e.last and (", last " .. e.last) or ""))
+  end
+  print("  Check each one's type in its tooltip: a Beast, Demon or Elemental gets a slaying potion at the pull once it's added. /sg bosses clear empties this list.")
+end
+
+SG:On("ENCOUNTER_START", function(_, encounterID, encounterName) SG.LogBoss(encounterID, encounterName) end)
