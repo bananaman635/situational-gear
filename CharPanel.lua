@@ -96,7 +96,7 @@ local function itemQuality(id, d) return (C_Item.GetItemQualityByID and Safe(C_I
 local function itemIcon(it) return it.icon or (C_Item.GetItemIconByID and Safe(C_Item.GetItemIconByID(it.id))) or 134400 end
 local function shortBonus(d)
   local _, _, t = SG.BonusLabel(d)
-  return (t or ""):match("^(.-) [%+%-]%d") or t or ""
+  return (t or ""):match("^(.-) · ") or (t or ""):match("^(.-) [%+%-]%d") or t or ""
 end
 local function plural(n, word) return n .. " " .. word .. (n == 1 and "" or "s") end
 

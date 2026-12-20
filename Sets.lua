@@ -17,7 +17,13 @@ local STAT = { ATTACK_POWER = "AP", RANGED_ATTACK_POWER = "Ranged AP", SPELL_DAM
   DEFENSE_RATING = "Defense", MP5 = "Mana per 5", CRIT_RATING = "Crit", HIT_RATING = "Hit" }
 local COND = { NIGHT = "Night", DAY = "Day", WATER = "Underwater", SPRING = "Spring", SUMMER = "Summer", AUTUMN = "Autumn", WINTER = "Winter" }
 
-local function topStat(s)
+-- the bonus as the item words it ("Attack power tripled", "+18 more healing"), from SG.BonusText (Scoring.lua);
+-- falls back to the biggest stat when that isn't loaded
+local function topStat(s, d)
+  if SG.BonusText then
+    local t = SG.BonusText(s or {}, d and d.b, d and d.guessed)
+    if t then return "· " .. t:sub(1, 1):upper() .. t:sub(2) end
+  end
   local best, bv
   local keys = {}
   for k in pairs(s or {}) do keys[#keys + 1] = k end
@@ -29,27 +35,28 @@ end
 
 local function cap(k) return (k:lower():gsub("_", " "):gsub("^%l", string.upper)) end
 
--- glyph key (or nil), whether the glyph takes the biome colour, and text: "Haunted +18 Healing", "Undead +12 AP"
+-- glyph key (or nil), whether the glyph takes the biome colour, and text: "Haunted · +18 more healing",
+-- "Forest & Grassland · Attack power tripled"
 function SG.BonusLabel(d)
   if not d then return nil, false, "" end
   local S = SG.Style
   for _, k in ipairs(S.BIOME_ORDER) do
     for _, a in ipairs(d.area or {}) do
-      if a.c == k then local t = topStat(a.s); return k, true, S.BiomeLabel(k) .. (t and (" " .. t) or "") end
+      if a.c == k then local t = topStat(a.s, d); return k, true, S.BiomeLabel(k) .. (t and (" " .. t) or "") end
     end
   end
   for _, k in ipairs(S.BIOME_ORDER) do
     for _, c in ipairs(d.conds or {}) do if c == k then return k, true, S.BiomeLabel(k) end end
   end
   for _, a in ipairs(d.area or {}) do
-    if COND[a.c] then local t = topStat(a.s); return (a.c == "NIGHT" or a.c == "DAY") and a.c or nil, false, COND[a.c] .. (t and (" " .. t) or "") end
+    if COND[a.c] then local t = topStat(a.s, d); return (a.c == "NIGHT" or a.c == "DAY") and a.c or nil, false, COND[a.c] .. (t and (" " .. t) or "") end
   end
   for _, c in ipairs(d.conds or {}) do
     if COND[c] then return (c == "NIGHT" or c == "DAY") and c or nil, false, COND[c] end
   end
   for _, m in ipairs(d.mob or {}) do
     local key = SG.CreatureTypes[m.c and m.c[1]]
-    if key then local t = topStat(m.s); return key, false, cap(key) .. (t and (" " .. t) or "") end
+    if key then local t = topStat(m.s, d); return key, false, cap(key) .. (t and (" " .. t) or "") end
   end
   for _, id in ipairs(d.mobs or {}) do
     local key = SG.CreatureTypes[id]

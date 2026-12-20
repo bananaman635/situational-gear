@@ -1,7 +1,9 @@
 -- Bags: marks items with a biome bonus, so you don't vendor or delete them by accident.
---  * a small biome badge in the bottom-left of the item's slot (the biome you're in gets a coloured edge)
+--  * a small badge in the bottom-left of the item's slot: its biome (the biome you're in gets a coloured edge), or
+--    for creature-type gear the creature type (a bronze edge while your target counts as that type)
 --      - Baganator: through its corner-widget API (move or turn it off in Baganator's own icon settings too)
 --      - Blizzard bags and bag addons built on the standard container buttons (EllesmereUI Bags): found and badged
+--      - atrocityEssentials bags: through its slot painter
 --  * a line in the item's tooltip, which works with every bag addon
 --  * a "Bonus gear" button: click it to light up everything with a bonus (biome, creature, time of day...) in your
 --    bags and the bank, and dim the rest.
@@ -46,6 +48,32 @@ local function badgeBiome(id)
 end
 SG.BadgeBiome = badgeBiome
 
+-- the icon to show on an item: its biome (as above); for gear with a creature-type bonus instead, that creature
+-- type (Beast, Undead...), with the coloured edge while SG counts your target as that type
+local function badgeKey(id)
+  local k, here = badgeBiome(id)
+  if k then return k, here, true end
+  local d = dataOf(id)
+  if not d then return nil end
+  local types = SG.recs and SG.recs.situation and SG.recs.situation.types or {}
+  local first
+  for _, m in ipairs(d.mob or {}) do
+    for _, t in ipairs(m.c or {}) do
+      local key = SG.CreatureTypes and SG.CreatureTypes[t]
+      if key then
+        if types[t] then return key, true, false end
+        first = first or key
+      end
+    end
+  end
+  for _, t in ipairs(d.mobs or {}) do
+    local key = SG.CreatureTypes and SG.CreatureTypes[t]
+    if key then first = first or key end
+  end
+  if first then return first, false, false end
+end
+SG.BadgeKey = badgeKey
+
 ------------------------------------------------------------------ the badge
 local function makeBadge(parent)
   local b = CreateFrame("Frame", nil, parent)
@@ -60,10 +88,15 @@ end
 
 -- returns true when a badge is shown
 local function paint(b, id)
-  local key, here = badgeBiome(id)
+  local key, here, biome = badgeKey(id)
   if not key or not SG.db or not SG.db.bagBadges then b:Hide(); return false end
-  S.SetGlyph(b.glyph, key, true)
-  if here then local c = S.BIOME[key]; b.edge:SetColor(c[1], c[2], c[3], 1); b.edge:Show() else b.edge:Hide() end
+  S.SetGlyph(b.glyph, key, biome)
+  if here then
+    local c = biome and S.BIOME[key] or C.bronze
+    b.edge:SetColor(c[1], c[2], c[3], 1); b.edge:Show()
+  else
+    b.edge:Hide()
+  end
   b:Show()
   return true
 end
@@ -106,7 +139,7 @@ if hasBaganator() then
       local btn = badge.sgButton   -- the item button (Baganator moves the badge between parents to hide it)
       if btn then pcall(applyMark, btn, details and details.itemID) end   -- Baganator calls this for every item button
       if not details or not details.itemID then return nil end
-      if SG.highlight and hasBonus(details.itemID) and not badgeBiome(details.itemID) then
+      if SG.highlight and hasBonus(details.itemID) and not badgeKey(details.itemID) then
         local g, colored = SG.BonusLabel(dataOf(details.itemID) or {})
         S.SetGlyph(badge.glyph, g or "CHECK", colored, C.bronze)
         badge.edge:SetColor(C.bronze[1], C.bronze[2], C.bronze[3], 1); badge.edge:Show()
@@ -145,7 +178,7 @@ local function euiPaint(btn, data)
   local id = data and data.info and Safe(data.info.itemID)
   euiShown[host] = id or false
   local b = euiBadges[host]
-  if id and badgeBiome(id) then
+  if id and badgeKey(id) then
     if not b then
       b = makeBadge(host)
       b:SetPoint("BOTTOMLEFT", 2, 2)
@@ -160,7 +193,7 @@ local function euiPaint(btn, data)
 end
 local function euiRepaint()   -- after the highlight or the biome changes: redo what's on screen from the last paint
   for host, id in pairs(euiShown) do
-    if id and euiBadges[host] and badgeBiome(id) then paint(euiBadges[host], id) end
+    if id and euiBadges[host] and badgeKey(id) then paint(euiBadges[host], id) end
     applyMark(host, id or nil)
   end
 end
@@ -168,8 +201,9 @@ if euiBags() then pcall(EUI_Bags.RegisterItemOverlayIcon, "SituationalGear", eui
 SG.EUIPaint = euiPaint
 
 ------------------------------------------------------------------ atrocityEssentials bags
--- Its item buttons sit in a plain holder frame per slot. SG hooks its slot painter and draws the badge and the
--- highlight on the holder, so nothing goes on its (secure) item buttons.
+-- Its item buttons sit in a plain holder frame per slot. SG hooks its slot painter and draws the highlight on the
+-- holder, and the badge on its overlay frame (rec.ov: a plain frame over the icon that carries its own item level,
+-- border and quest marks), so the badge is always drawn above the icon. Nothing goes on its (secure) item buttons.
 local function aeBags()
   local ae = rawget(_G, "atrocityEssentials")
   if type(ae) ~= "table" or type(ae.GetModule) ~= "function" then return nil end
@@ -201,13 +235,14 @@ local function aePaint(view, rec)
   local id = r and r.bag == rec.bag and r.slot == rec.slot and Safe(r.itemID) or nil
   aeShown[holder] = id or false
   local b = aeBadges[holder]
-  if id and badgeBiome(id) then
+  if id and badgeKey(id) then
+    local over = rawget(rec, "ov") or holder
     if not b then
-      b = makeBadge(holder)
+      b = makeBadge(over)
       b:SetPoint("BOTTOMLEFT", 2, 2)
-      b:SetFrameLevel((holder:GetFrameLevel() or 1) + 5)
       aeBadges[holder] = b
     end
+    b:SetFrameLevel((over:GetFrameLevel() or 1) + 2)   -- re-checked each paint: it may re-level its buttons
     paint(b, id)
   elseif b then
     b:Hide()
@@ -226,7 +261,7 @@ end
 local function aeRepaint()
   local unfaded = false
   for holder, id in pairs(aeShown) do
-    if id and aeBadges[holder] and badgeBiome(id) then paint(aeBadges[holder], id) end
+    if id and aeBadges[holder] and badgeKey(id) then paint(aeBadges[holder], id) end
     applyMark(holder, id or nil, true)
     if aeFaded[holder] and not SG.highlight then unfaded = true end
     aeFade(holder, id or nil)
@@ -292,11 +327,12 @@ local function badgeButton(btn)
   local info = bag and C_Container.GetContainerItemInfo(bag, slot)
   local id = info and Safe(info.itemID)
   if id and not iconMatches(btn, info) then id = nil end            -- not the item this button shows: leave it alone
-  if not id or not badgeBiome(id) then
+  if not id or not badgeKey(id) then
     if btn.sgBadge then btn.sgBadge:Hide() end
     return
   end
-  local sig = id .. ":" .. tostring(S.CurrentBiome()) .. ":" .. tostring(SG.db.bagBadges)
+  local sit = SG.recs and SG.recs.situation
+  local sig = id .. ":" .. tostring(S.CurrentBiome()) .. ":" .. tostring(SG.db.bagBadges) .. ":" .. tostring(sit and sit.label)
   if btn.sgBadge and btn.sgSig == sig and btn.sgBadge:IsShown() then return end
   btn.sgSig = sig
   if not btn.sgBadge then
@@ -691,20 +727,110 @@ local function glyphTag(key)
   return string.format("|T%s%s:12:12:0:0:32:32:0:32:0:32:%d:%d:%d|t", S.MEDIA, key, c[1] * 255, c[2] * 255, c[3] * 255)
 end
 
+-- conditions that aren't biomes: heading and "where" wording
+local COND_HEAD = { NIGHT = "At night", DAY = "During the day", WATER = "In or on water", SPRING = "In spring",
+  SUMMER = "In summer", AUTUMN = "In autumn", WINTER = "In winter" }
+local COND_WHERE = { NIGHT = "at night", DAY = "during the day", WATER = "while in or on water", SPRING = "in spring",
+  SUMMER = "in summer", AUTUMN = "in autumn", WINTER = "in winter" }
+local function condHead(c)
+  if S.BIOME[c] then return glyphTag(c) .. " " .. S.BiomeLabel(c) end
+  local g = (c == "NIGHT" or c == "DAY") and string.format("|T%s%s:12:12|t ", S.MEDIA, c) or ""
+  return g .. (COND_HEAD[c] or c)
+end
+local function condWhere(c)
+  if S.BIOME[c] then return "while you're in " .. S.BiomeLabel(c):lower() .. " areas" end
+  return COND_WHERE[c] or ("when " .. c:lower())
+end
+local FAM_PLURAL = { DWARF = "Dwarves", ELF = "Elves", WOLF = "Wolves", UNDEAD = "Undead", NAGA = "Naga", SWINE = "Swine",
+  WORGEN = "Worgen", AQUATIC = "Aquatic enemies" }
+local function famName(f)            -- "EARTH_ELEMENTAL" -> "Earth elementals"
+  if FAM_PLURAL[f] then return FAM_PLURAL[f] end
+  local s = f:lower():gsub("_", " ")
+  return (s:gsub("^%l", string.upper)) .. "s"
+end
+local function joinAnd(t)
+  if #t <= 1 then return t[1] or "" end
+  return table.concat(t, ", ", 1, #t - 1) .. " and " .. t[#t]
+end
+
+-- a proc with known numbers that grows against creature types (Draconic Infused Emblem): only what grows, since the
+-- item's own tooltip already says what the proc does: "its proc's spell damage is doubled to +70 against dragonkin"
+local function procSummary(d)
+  for _, fx in ipairs(d.fx or {}) do
+    if fx.s and fx.xon and fx.x and fx.s[fx.xon] then
+      local mult, ids = nil, {}
+      for t, m in pairs(fx.x) do ids[#ids + 1] = t; mult = mult or m end
+      table.sort(ids)
+      local amt = fx.s[fx.xon]
+      return string.format("its %s %s is %s to +%s against %s", fx.trig == "use" and "on-use" or "proc's",
+        SG.StatName(fx.xon), SG.MultWord(mult), tostring(amt * mult), (SG.TypesPlural(ids)):lower())
+    end
+  end
+end
+
 function SG.TooltipLines(id)
   local d = dataOf(id)
   local out = {}
   if not d then return out end
+  local sit = SG.recs and SG.recs.situation or {}
   local here = SG.ctx and SG.ctx.biomes or {}
+  local function on(c) return here[c] or (sit.conds and sit.conds[c]) end
   local seen = {}
   for _, a in ipairs(d.area or {}) do
-    if S.BIOME[a.c] and not seen[a.c] then
+    if (S.BIOME[a.c] or COND_HEAD[a.c]) and not seen[a.c] then
       seen[a.c] = true
-      local bonus = SG.BonusText and SG.BonusText(a.s or {}) or nil
-      local label = S.BiomeLabel(a.c)
-      local tail = (bonus and (bonus .. " while you're in " .. label:lower() .. " areas") or ("bonus in " .. label:lower() .. " areas"))
-        .. (here[a.c] and " · active now" or "")
-      out[#out + 1] = { glyphTag(a.c) .. " " .. label, tail }
+      local bonus = SG.BonusLong and SG.BonusLong(a.s or {}, d.b, d.guessed) or nil
+      local tail = (bonus and (bonus .. " " .. condWhere(a.c)) or ("bonus " .. condWhere(a.c)))
+        .. (on(a.c) and " · active now" or "")
+      out[#out + 1] = { condHead(a.c), tail }
+    end
+  end
+  local types = sit.types or {}   -- what SG counts right now (Raids only / Open world too)
+  for _, m in ipairs(d.mob or {}) do
+    local bonus = SG.BonusLong and SG.BonusLong(m.s or {}, d.b, d.guessed) or nil
+    local who = SG.TypesPlural and SG.TypesPlural(m.c) or "?"
+    local on = false
+    for _, t in ipairs(m.c or {}) do if types[t] then on = true end end
+    if bonus then
+      out[#out + 1] = { "Against " .. who, bonus .. " against " .. who:lower() .. (on and " · active now" or "") }
+    end
+  end
+  -- bonuses that aren't a fixed stat (a proc, an on-use, "this chance is doubled in Wasteland and Haunted areas"):
+  -- the game's own sentence (Data/Effects.lua), or a proc's numbers, or at least where it works
+  local proc = procSummary(d)
+  local sentence = SG.Effects and SG.Effects[id]
+  if #out == 0 or proc or (sentence and d.fx) then
+    local head, active, where
+    local biomes, others, heads = {}, {}, {}
+    for _, c in ipairs(d.conds or {}) do
+      if S.BIOME[c] or COND_HEAD[c] then
+        if #heads == 0 then heads[1] = condHead(c) else heads[#heads + 1] = S.BIOME[c] and S.BiomeLabel(c) or COND_HEAD[c] end
+        if S.BIOME[c] then biomes[#biomes + 1] = S.BiomeLabel(c):lower() else others[#others + 1] = COND_WHERE[c] end
+        active = active or on(c)
+      end
+    end
+    if #heads > 0 then
+      head = table.concat(heads, " · ")
+      local w = {}
+      if #biomes > 0 then w[1] = "in " .. joinAnd(biomes) .. " areas" end
+      if #others == 4 and d.conds and #d.conds == 4 then others = { "in every season" } end
+      for _, o in ipairs(others) do w[#w + 1] = o end
+      where = table.concat(w, " or ")
+      if #others == 1 and others[1] == "in every season" then head = "Every season" end
+    end
+    if not head and d.mobs and #d.mobs > 0 then
+      local who = SG.TypesPlural(d.mobs)
+      head, where = "Against " .. who, "against " .. who:lower()
+      for _, t in ipairs(d.mobs) do if types[t] then active = true end end
+    end
+    if not head and d.fams and #d.fams > 0 then
+      local n = {}
+      for _, f in ipairs(d.fams) do n[#n + 1] = famName(f); if sit.fams and sit.fams[f] then active = true end end
+      head, where = "Against " .. table.concat(n, " / "), "against " .. joinAnd(n):lower()
+    end
+    if head then
+      local tail = proc or sentence or ("its bonus works " .. where)
+      out[#out + 1] = { head, tail:sub(1, 1):upper() .. tail:sub(2) .. (active and " · active now" or "") }
     end
   end
   return out

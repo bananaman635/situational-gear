@@ -59,7 +59,9 @@ end
 
 -- One row per creature type that some of your gear has a bonus against, sorted by type name:
 -- { type, label, item, bonus, slot, recs = swaps to make } or, when the best of it is already on,
--- { type, label, item, bonus, slot, worn = true }.
+-- { type, label, item, bonus, slot, worn = true }. Each row also has .items, one per item for the list:
+-- what you wear with that bonus ({ worn = true }), then every item you could put on ({ recs = { choice } }),
+-- so two items for one slot are both offered and you pick.
 function SG.RaidPickRows()
   local rows = {}
   local list = SG.inv and SG.inv.list or {}
@@ -73,7 +75,7 @@ function SG.RaidPickRows()
       end
     end
     if any then
-      local ok, recs = pcall(SG.Recommend, SG, sit)
+      local ok, recs, _, choices = pcall(SG.Recommend, SG, sit)
       local swaps = {}
       for _, r in ipairs(ok and recs or {}) do
         if not r.item.original and (r.gain or 0) > 0 then swaps[#swaps + 1] = r end
@@ -85,6 +87,24 @@ function SG.RaidPickRows()
         local _, why = SG:ActiveBonus(worn.data, sit)
         rows[#rows + 1] = { type = id, label = sit.label, item = { id = worn.id, link = worn.link, name = worn.name, data = worn.data },
                             bonus = bonusShort(why), slot = worn.where.equipped, worn = true }
+      end
+      local row = rows[#rows]
+      if row and row.type == id then
+        local items = {}
+        for _, it in ipairs(list) do
+          local v, why = SG:ActiveBonus(it.data, sit)
+          if v > 0 and it.where and it.where.equipped then
+            items[#items + 1] = { type = id, label = sit.label, item = { id = it.id, link = it.link, name = it.name, data = it.data },
+                                  bonus = bonusShort(why), slot = it.where.equipped, worn = true }
+          end
+        end
+        for _, c in ipairs(ok and choices or {}) do
+          if not c.item.original and (c.gain or 0) > 0 then
+            items[#items + 1] = { type = id, label = sit.label, item = c.item, bonus = bonusShort(c.why), slot = c.slot,
+                                  choice = c, recs = { c } }
+          end
+        end
+        row.items = items
       end
     end
   end

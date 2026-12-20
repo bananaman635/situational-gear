@@ -233,7 +233,7 @@ local function build()
   f:SetFrameStrata("HIGH")
   f:EnableMouse(true)
   f:SetClampedToScreen(true)
-  S.Scaled(f)
+  S.Scaled(f, 0.75, 1.3)          -- a panel beside the bank window: kept usable
   f:Hide()
   S.Fill(f, 18 / 255, 15 / 255, 12 / 255, 0.96)
   S.Border(f, 1, 1, 1, 0.05)

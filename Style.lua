@@ -87,16 +87,22 @@ end
 -- Everything SG draws can be drawn larger: 100, 115 or 130 %. Frames that follow it are registered here; the
 -- frames you can move (Mover.lua) keep their spot on screen when it changes. Not in combat: the raid button's
 -- potion bar is made of the game's item buttons, which can't change size then.
-S.SIZES = { 100, 115, 130 }
-local scaled = {}
+S.SIZE_MIN, S.SIZE_MAX = 1, 200            -- percent (Display > Size)
+local scaled = {}                            -- frame -> { lo, hi }: the scale it keeps to (nil: any)
 function S.Scale()
-  local v = SG.db and tonumber(SG.db.size) or 100
-  for _, n in ipairs(S.SIZES) do if v == n then return n / 100 end end
-  return 1
+  local v = math.floor((SG.db and tonumber(SG.db.size) or 100) + 0.5)
+  return math.max(S.SIZE_MIN, math.min(S.SIZE_MAX, v)) / 100
 end
-function S.Scaled(frame)
-  scaled[frame] = true
-  frame:SetScale(S.Scale())
+local function scaleFor(frame)
+  local r, s = scaled[frame], S.Scale()
+  if r and r[1] then s = math.max(r[1], s) end
+  if r and r[2] then s = math.min(r[2], s) end
+  return s
+end
+-- lo, hi: a frame that must stay usable at any size (the settings window: 0.75 to 1.3)
+function S.Scaled(frame, lo, hi)
+  scaled[frame] = { lo, hi }
+  frame:SetScale(scaleFor(frame))
   return frame
 end
 -- returns false when it has to wait for combat to end
@@ -104,7 +110,7 @@ function S.ApplyScale()
   if InCombatLockdown() then S.scalePending = true; return false end
   S.scalePending = nil
   local s = S.Scale()
-  for fr in pairs(scaled) do fr:SetScale(s) end
+  for fr in pairs(scaled) do fr:SetScale(scaleFor(fr)) end
   if SG.Mover and SG.Mover.RestoreAll then SG.Mover.RestoreAll() end
   SG:Fire("SIZE_CHANGED", s)
   return true
@@ -182,9 +188,26 @@ function S.ItemBiomes(data)
 end
 
 -- the biome to feature right now: the first one you're in, in display order
-function S.CurrentBiome()
+-- The biomes you're in, most specific first - except that one your gear has a bonus for goes ahead
+-- (The Hinterlands is Forest and Mountainous: with a Forest trinket on you, it reads Forest & Grassland).
+function S.BiomesHere()
   local b = SG.ctx and SG.ctx.biomes or {}
-  for _, k in ipairs(S.BIOME_ORDER) do if b[k] then return k end end
+  local mine = {}
+  for _, it in ipairs(SG.inv and SG.inv.list or {}) do
+    local d = it.data
+    for _, a in ipairs(d and d.area or {}) do if a.c then mine[a.c] = true end end
+    for _, c in ipairs(d and d.conds or {}) do mine[c] = true end
+  end
+  local first, rest = {}, {}
+  for _, k in ipairs(S.BIOME_ORDER) do
+    if b[k] then if mine[k] then first[#first + 1] = k else rest[#rest + 1] = k end end
+  end
+  for _, k in ipairs(rest) do first[#first + 1] = k end
+  return first
+end
+
+function S.CurrentBiome()
+  return S.BiomesHere()[1]
 end
 
 ------------------------------------------------------------------ controls (settings window)
@@ -232,6 +255,61 @@ function S.Switch(parent, onChange)
     if onChange then onChange(self.checked) end
   end)
   s:SetChecked(false)
+  return s
+end
+
+-- slider: a thin track with a bronze fill and a thumb, the value on the right. Whole numbers from lo to hi.
+-- onChange(v) runs when you let go of a drag, or a moment after the mouse wheel stops, not on every step
+-- (the size setting rescales the window the slider is in). Clicking the track jumps there.
+function S.Slider(parent, lo, hi, width, fmt, onChange)
+  local s = CreateFrame("Frame", nil, parent)
+  s:SetSize(width + 12 + 48, 28)
+  local bar = CreateFrame("Frame", nil, s)
+  bar:SetSize(width, 24)
+  bar:SetPoint("LEFT")
+  bar:EnableMouse(true)
+  bar:EnableMouseWheel(true)
+  s.bar = bar
+  bar.track = bar:CreateTexture(nil, "BACKGROUND")
+  bar.track:SetTexture(WHITE); bar.track:SetVertexColor(1, 1, 1, 0.08)
+  bar.track:SetHeight(4); bar.track:SetPoint("LEFT"); bar.track:SetPoint("RIGHT")
+  bar.fill = bar:CreateTexture(nil, "BORDER")
+  bar.fill:SetTexture(WHITE); bar.fill:SetVertexColor(S.C.bronze[1], S.C.bronze[2], S.C.bronze[3], 0.55)
+  bar.fill:SetHeight(4); bar.fill:SetPoint("LEFT")
+  bar.thumb = bar:CreateTexture(nil, "ARTWORK")
+  bar.thumb:SetTexture(WHITE); bar.thumb:SetVertexColor(S.C.bronze[1], S.C.bronze[2], S.C.bronze[3], 1)
+  bar.thumb:SetSize(8, 20)
+  s.text = S.Text(s, 13, S.C.text)
+  s.text:SetPoint("RIGHT"); s.text:SetJustifyH("RIGHT"); s.text:SetWidth(48)
+  function s:SetValue(v, fire)
+    v = math.max(lo, math.min(hi, math.floor((tonumber(v) or lo) + 0.5)))
+    self.value = v
+    local f = (v - lo) / (hi - lo)
+    bar.fill:SetWidth(math.max(0.01, width * f))
+    bar.thumb:ClearAllPoints(); bar.thumb:SetPoint("CENTER", bar, "LEFT", width * f, 0)
+    self.text:SetText(string.format(fmt or "%d", v))
+    if fire and onChange then onChange(v) end
+  end
+  function s:GetValue() return self.value end
+  local function atCursor()
+    local x = GetCursorPosition and GetCursorPosition() or 0
+    local left, sc = bar:GetLeft(), bar:GetEffectiveScale()
+    if type(left) ~= "number" or type(sc) ~= "number" or sc == 0 then return s.value end
+    return lo + (hi - lo) * (x / sc - left) / width
+  end
+  bar:SetScript("OnMouseDown", function() s.dragging = true; s:SetValue(atCursor()) end)
+  bar:SetScript("OnMouseUp", function() if s.dragging then s.dragging = nil; s:SetValue(atCursor(), true) end end)
+  bar:SetScript("OnUpdate", function() if s.dragging then s:SetValue(atCursor()) end end)
+  bar:SetScript("OnHide", function() if s.dragging then s.dragging = nil; s:SetValue(s.value, true) end end)
+  bar:SetScript("OnMouseWheel", function(_, delta)
+    s:SetValue((s.value or lo) + (delta or 0))
+    s.wheel = (s.wheel or 0) + 1
+    local mine = s.wheel
+    C_Timer.After(0.4, function() if mine == s.wheel and onChange then onChange(s.value) end end)
+  end)
+  bar:SetScript("OnEnter", function() bar.track:SetVertexColor(1, 1, 1, 0.14) end)
+  bar:SetScript("OnLeave", function() bar.track:SetVertexColor(1, 1, 1, 0.08) end)
+  s:SetValue(lo)
   return s
 end
 

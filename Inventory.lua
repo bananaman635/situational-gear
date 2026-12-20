@@ -231,8 +231,9 @@ end
 
 function SG:DescribeItem(r)
   local d, parts = r.data, {}
-  if d.area then for _, a in ipairs(d.area) do parts[#parts + 1] = condLabel(a.c) .. ": " .. statText(a.s) end end
-  if d.mob then for _, m in ipairs(d.mob) do parts[#parts + 1] = "vs " .. typeLabel(m.c) .. ": " .. statText(m.s) end end
+  local function words(s) return SG.BonusLong and SG.BonusLong(s, d.b, d.guessed) or statText(s) end   -- as the item words it
+  if d.area then for _, a in ipairs(d.area) do parts[#parts + 1] = condLabel(a.c) .. ": " .. words(a.s) end end
+  if d.mob then for _, m in ipairs(d.mob) do parts[#parts + 1] = "vs " .. typeLabel(m.c) .. ": " .. words(m.s) end end
   if not d.area and d.conds then
     local c = {}
     for _, k in ipairs(d.conds) do c[#c + 1] = condLabel(k) end

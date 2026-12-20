@@ -76,7 +76,7 @@ SlashCmdList.SITUATIONALGEAR = function(msg)
     else
       local key = rest:upper():gsub("[%s%-]+", "_")
       if TYPES[key] then
-        SG:Print("%s is a creature type: SG reads it from the game automatically in the open world. Tags are only for enemy groups (%s).", rest:lower(), groupList())
+        SG:Print("%s is a creature type: SG reads creature types from the game (Alerts > Creature types). Tags are only for enemy groups (%s).", rest:lower(), groupList())
         return
       end
       if not GROUPS[key] then SG:Print("unknown group '%s'. Groups: %s", rest, groupList()); return end

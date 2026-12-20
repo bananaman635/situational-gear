@@ -1,6 +1,6 @@
 -- Label: a small line under the minimap naming the biome you're in (glyph in the biome's colour, text in white).
 -- Where a place counts as several biomes (Orgrimmar: city, wasteland, desert), only the most specific one is
--- written out; the others follow as small glyphs, and hovering the label lists them all.
+-- written out (or the one your gear has a bonus for); the others follow as small glyphs, and hovering the label lists them all.
 -- Hidden when you're in no biome. Move it with /sg > Display > Move frames; switch it off there too.
 local _, SG = ...
 local S = SG.Style
@@ -9,11 +9,7 @@ local C = S.C
 local f
 local MAX_EXTRA = 3
 
-local function biomesHere()
-  local out, b = {}, SG.ctx and SG.ctx.biomes or {}
-  for _, k in ipairs(S.BIOME_ORDER) do if b[k] then out[#out + 1] = k end end
-  return out
-end
+local function biomesHere() return S.BiomesHere() end
 
 local function build()
   f = CreateFrame("Frame", "SituationalGearLabel", UIParent)
@@ -90,4 +86,5 @@ end
 
 SG:Listen("CONTEXT_CHANGED", function() SG:UpdateLabel() end)
 SG:Listen("UNLOCK_CHANGED", function() SG:UpdateLabel() end)
+SG:Listen("INVENTORY_CHANGED", function() SG:UpdateLabel() end)   -- gear with a bonus here moves its biome to the front
 SG:Listen("LOADED", function() SG:UpdateLabel() end)

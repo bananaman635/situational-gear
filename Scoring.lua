@@ -1,6 +1,7 @@
 -- Scoring: which item in your bags has its bonus switched on RIGHT NOW?
--- An item qualifies when you're in the biome it's boosted in, or the boss it's boosted against is your target /
--- still ahead in this instance (enemy groups like Troll: only when tagged).
+-- An item qualifies when you're in the biome it's boosted in, your target is in an enemy group you tagged
+-- (/sg tag), or (with Alerts > Creature types on "Open world too") your open-world target's creature type.
+-- Raid bosses' creature types are handled by Raid.lua and the raid button.
 -- There is no role or class filter: every active bonus is suggested. /sg ignore (or shift-click) blocks an item.
 -- It does NOT judge upgrades: it only says a bonus is active. When the bonus stops, it offers your old item back.
 -- Silent: fires RECOMMENDATION_CHANGED for the popup; /sg best prints the current answer.
@@ -106,17 +107,28 @@ end
 SG._scoreCache = cache
 
 ------------------------------------------------------------------ equipped items
+-- what the inventory scan knows about an item: SG's data, or what it read from the tooltip for items not in it
+local function scannedData(id)
+  for _, it in ipairs(SG.inv and SG.inv.list or {}) do
+    if it.id == id and it.data then return it.data end
+  end
+end
+
 local function equippedRecord(invSlot)
   local id = Safe(GetInventoryItemID("player", invSlot))
   if type(id) ~= "number" then return nil end
   local link = Safe(GetInventoryItemLink("player", invSlot))
-  return record(id, link, function() return C_TooltipInfo.GetInventoryItem("player", invSlot) end, SG.Items[id])
+  -- an item read from its tooltip keeps its bonus once worn (otherwise SG would offer your usual item straight back)
+  return record(id, link, function() return C_TooltipInfo.GetInventoryItem("player", invSlot) end, SG.Items[id] or scannedData(id))
 end
 
 ------------------------------------------------------------------ the current situation
--- Out in the world a target counts only if it's a boss-type enemy (elite, rare elite or world boss).
--- Inside instances the game hides what you target, so the bosses you haven't killed yet are used instead.
+-- Your target's creature type counts only with Creature types on "Open world too", and then only for a
+-- boss-type enemy (elite, rare elite or world boss) whose type the game shows.
+-- On "Raids only" (the default) creature-type bonuses are for raid bosses, through the raid button.
+-- A tagged enemy group counts either way.
 local BOSSY = { elite = true, rareelite = true, worldboss = true }
+function SG.TargetTypesInWorld() return SG.db and SG.db.targetTypes == "world" or false end
 -- Returns { types = {[id] = weight}, fams = {[key] = weight}, conds = {[key] = true}, label = text }
 function SG:Situation()
   local ctx, s = SG.ctx, { types = {}, fams = {}, conds = {}, labels = {} }
@@ -124,7 +136,7 @@ function SG:Situation()
   if ctx.inWater then s.conds.WATER = true end
   local t = ctx.target
   local bossy = t and t.hostile and BOSSY[t.classification or ""]
-  if bossy and t.typeID and not t.hidden then
+  if SG.TargetTypesInWorld() and bossy and t.typeID and not t.hidden then
     s.types[t.typeID] = 1
     s.labels[#s.labels + 1] = "target is " .. ((SG.CreatureTypes[t.typeID] or "?"):lower())
   end
@@ -148,8 +160,14 @@ end
 
 local STATNAME = { ATTACK_POWER = "attack power", RANGED_ATTACK_POWER = "ranged attack power", SPELL_DAMAGE = "spell damage",
   HEALING_POWER = "healing", STRENGTH = "strength", AGILITY = "agility", STAMINA = "stamina", INTELLECT = "intellect",
-  SPIRIT = "spirit", ARMOR = "armor", DEFENSE_RATING = "defense", MP5 = "mana per 5 sec", HIT_RATING = "% hit",
-  CRIT_RATING = "% crit", SPELL_HIT = "% spell hit", SPELL_CRIT = "% spell crit" }
+  SPIRIT = "spirit", ARMOR = "armor", DEFENSE_RATING = "defense", MP5 = "mana per 5 sec", HIT_RATING = "hit rating",
+  CRIT_RATING = "% crit", SPELL_HIT = "% spell hit", SPELL_CRIT = "% spell crit", M_P5 = "mana per 5 sec",
+  SPELL_PIERCING = "spell penetration", BLOCK_RATING = "% block", ARCANE_RESISTANCE = "arcane resistance",
+  FIRE_RESISTANCE = "fire resistance", FROST_RESISTANCE = "frost resistance", NATURE_RESISTANCE = "nature resistance",
+  SHADOW_RESISTANCE = "shadow resistance", HEALTH = "health", DODGE_RATING = "dodge rating", PARRY_RATING = "parry rating" }
+-- ratings shown as a percentage, as the item does ("by ${$s1/14}.1%"): rating points per 1%
+local PER_PCT = { CRIT_RATING = 14, BLOCK_RATING = 5 }
+local RESISTS = { ARCANE_RESISTANCE = true, FIRE_RESISTANCE = true, FROST_RESISTANCE = true, NATURE_RESISTANCE = true, SHADOW_RESISTANCE = true }
 
 -- the biggest stat in a bonus, as text: "+30 attack power"
 local function bonusText(stats)
@@ -164,12 +182,20 @@ local function bonusText(stats)
   if not best then return nil end
   return string.format("+%s %s", tostring(stats[best]), STATNAME[best] or best:lower())
 end
-SG.BonusText = bonusText
 
 local function typeNames(list)
   local n = {}
   for _, id in ipairs(list) do n[#n + 1] = (SG.CreatureTypes[id] or "?"):lower() end
   return table.concat(n, "/")
+end
+
+local PLURAL = { BEAST = "Beasts", DRAGONKIN = "Dragonkin", DEMON = "Demons", ELEMENTAL = "Elementals", GIANT = "Giants",
+  UNDEAD = "Undead", HUMANOID = "Humanoids", MECHANICAL = "Mechanicals" }
+function SG.TypesPlural(list)            -- { 1, 6 } -> "Beasts and Undead"
+  local n = {}
+  for _, id in ipairs(list or {}) do local k = SG.CreatureTypes[id]; n[#n + 1] = PLURAL[k] or (k and (k:sub(1, 1) .. k:sub(2):lower())) or "?" end
+  if #n <= 1 then return n[1] or "" end
+  return table.concat(n, ", ", 1, #n - 1) .. " and " .. n[#n]
 end
 
 local function share(list, sit)              -- how much of the situation these creature types cover (0..1)
@@ -180,6 +206,93 @@ end
 
 local MULT = { [2] = "doubled", [3] = "tripled", [4] = "quadrupled" }
 
+-- A bonus as the item words it. extra: what the bonus adds; base: the item's own stats (or nil).
+-- Stats with the same numbers go together ("healing and spell damage"); ranged attack power equal to
+-- attack power is left out. The Guard Captain's rune has +14 attack power, +28 more in forests:
+--   short: "attack power tripled"     long: "+42 attack power (tripled)"
+-- Not a clean multiple (Felbane Sword: +18, +15 more vs Demons): "+15 more attack power" / "+33 attack power (+15 more)".
+-- (Only what the bonus gives: the item's own tooltip already shows what it does without it.)
+local function statGroups(extra, base, asRead)   -- asRead: stats read from a tooltip (already in %)
+  base = base or {}
+  local keys, groups, byKey = {}, {}, {}
+  for k, n in pairs(extra or {}) do
+    if type(n) == "number" and n > 0 and not (k == "RANGED_ATTACK_POWER" and extra.ATTACK_POWER == n) then keys[#keys + 1] = k end
+  end
+  table.sort(keys)
+  for _, k in ipairs(keys) do
+    local b, e = tonumber(base[k]) or 0, extra[k]
+    if PER_PCT[k] and not asRead then b, e = b / PER_PCT[k], e / PER_PCT[k] end
+    local g = byKey[b .. ":" .. e]
+    if not g then g = { b = b, e = e, names = {}, resists = 0 }; byKey[b .. ":" .. e] = g; groups[#groups + 1] = g end
+    g.names[#g.names + 1] = STATNAME[k] or (k:lower():gsub("_", " "))
+    if RESISTS[k] then g.resists = g.resists + 1 end
+  end
+  for _, g in ipairs(groups) do            -- all five resistances: "all resistances"
+    if g.resists == 5 then
+      local n = { "all resistances" }
+      for _, x in ipairs(g.names) do if not x:find("resistance$") then n[#n + 1] = x end end
+      g.names = n
+    end
+  end
+  return groups
+end
+local function joinNames(t)
+  if #t <= 1 then return t[1] or "" end
+  return table.concat(t, ", ", 1, #t - 1) .. " and " .. t[#t]
+end
+local function num(n)                    -- 2 -> "2", 1.5 -> "1.5"
+  if n == math.floor(n) then return tostring(n) end
+  return string.format("%.1f", n)
+end
+local function amount(n, names, more)  -- "+8 more to all resistances", "+2% crit", "+15 more attack power"
+  local s = joinNames(names)
+  local sep = s:sub(1, 1) == "%" and "" or " "
+  if s:find("^all ") then s = "to " .. s end
+  return "+" .. num(n) .. (more and (sep == "" and s .. " more" or " more " .. s) or (sep .. s))
+end
+local function multWord(g)
+  if g.b > 0 and (g.b + g.e) % g.b == 0 then return MULT[(g.b + g.e) / g.b] end
+end
+local function bonusShort(extra, base, asRead)
+  local out, byWord = {}, {}
+  for _, g in ipairs(statGroups(extra, base, asRead)) do
+    local w = multWord(g)
+    if w and byWord[w] then                                  -- "healing and spell damage doubled", not twice
+      for _, n in ipairs(g.names) do byWord[w].names[#byWord[w].names + 1] = n end
+    elseif w then
+      byWord[w] = { names = { unpack(g.names) }, at = #out + 1 }
+      out[#out + 1] = false
+    else
+      out[#out + 1] = amount(g.e, g.names, g.b > 0)
+    end
+  end
+  for w, t in pairs(byWord) do
+    local n = {}
+    for i, x in ipairs(t.names) do n[i] = x:sub(1, 2) == "% " and (x:sub(3) .. " chance") or x end   -- "crit chance doubled"
+    out[t.at] = joinNames(n) .. " " .. w
+  end
+  if #out == 0 then return nil end
+  return table.concat(out, ", ")
+end
+local function bonusLong(extra, base, asRead)
+  local out = {}
+  for _, g in ipairs(statGroups(extra, base, asRead)) do
+    local w = multWord(g)
+    if g.b > 0 then
+      local pct = joinNames(g.names):sub(1, 1) == "%" and "%" or ""
+      out[#out + 1] = string.format("%s (%s)", amount(g.b + g.e, g.names), w or ("+" .. num(g.e) .. pct .. " more"))
+    else
+      out[#out + 1] = amount(g.e, g.names)
+    end
+  end
+  if #out == 0 then return nil end
+  return table.concat(out, ", ")
+end
+SG.BonusText = function(extra, base, asRead) return bonusShort(extra, base, asRead) end
+SG.BonusLong = bonusLong
+SG.StatName = function(k) return STATNAME[k] or (k and (k:lower():gsub("_", " "))) end
+SG.MultWord = function(n) return MULT[n] or (tostring(n) .. " times as much") end
+
 -- Returns value (only to rank two boosted items against each other), reasons{} - or 0 if no bonus is active.
 function SG:ActiveBonus(data, sit)
   if not data then return 0, {} end
@@ -189,7 +302,7 @@ function SG:ActiveBonus(data, sit)
       local val = statValue(a.s)
       if val > 0 then
         v = v + val
-        why[#why + 1] = bonusText(a.s) .. " in " .. (SG.Biomes[a.c] and SG.Biomes[a.c].label or a.c:lower())
+        why[#why + 1] = (bonusShort(a.s, data.b, data.guessed) or bonusText(a.s)) .. " in " .. (SG.Biomes[a.c] and SG.Biomes[a.c].label or a.c:lower())
       end
     end
   end
@@ -198,7 +311,7 @@ function SG:ActiveBonus(data, sit)
     local val = statValue(m.s)
     if sh > 0 and val > 0 then
       v = v + val * sh
-      why[#why + 1] = bonusText(m.s) .. " vs " .. typeNames(m.c)
+      why[#why + 1] = (bonusShort(m.s, data.b, data.guessed) or bonusText(m.s)) .. " vs " .. typeNames(m.c)
     end
   end
   for _, fx in ipairs(data.fx or {}) do
@@ -278,6 +391,9 @@ local function itemLevel(r)
   return (r.data and r.data.ilvl) or 0
 end
 
+-- Returns recs (the best item per slot: what Swap mode and "Equip all" put on), the situation, and choices:
+-- recs plus every other item whose bonus is on and that would beat what you wear in that slot (two Forest
+-- trinkets: both). The alert lists the choices when there's more than one, so none of them gets lost.
 -- sitIn: a situation to use instead of the current one (the raid boss pick list asks "what if it's a Beast?").
 -- Gear you picked for a raid boss stays on while you're in that raid: normal suggestions leave those slots alone
 -- (SG.IsHeld, Raid.lua). The pick list itself may change them.
@@ -309,8 +425,16 @@ function SG:Recommend(sitIn)
   local function act(r) if not r then return 0 end return (SG:ActiveBonus(r.data, sit)) end
   -- 2) boosted items whose bonus is on right now
   local best = {}   -- slot -> { r, v }
+  local offers = {} -- every offer: { slot, r, v, note }
+  local more = {}   -- boosted too, but what you wear in that slot is boosted more (the Right now page lists them)
+  local function keep(slot, r, cur)
+    if held(slot) then return end
+    more[#more + 1] = { slot = slot, item = r, replaces = cur and cur.id, replacesLink = cur and cur.link,
+                        gain = r.active or 0, why = r.why, worse = true }
+  end
   local function offer(slot, r, v, note)
     if held(slot) then return end
+    offers[#offers + 1] = { slot = slot, r = r, v = v, note = note }
     if not best[slot] or v > best[slot].v then best[slot] = { r = r, v = v, note = note } end
   end
   for _, r in ipairs(bag) do
@@ -343,26 +467,32 @@ function SG:Recommend(sitIn)
         local other = slot == s1 and c2 or c1
         if not (c1 and c1.id == r.id) and not (c2 and c2.id == r.id) and not blocked(other) then
           local cur = slot == s1 and c1 or c2
-          if r.active > act(cur) then offer(slot, r, r.active) end
+          if r.active > act(cur) then offer(slot, r, r.active) else keep(slot, r, cur) end
         end
       elseif g == "WEAPON" then
         local mh = equippedRecord(16)
         local loc = r.equipLoc
         if loc == "INVTYPE_WEAPONOFFHAND" or loc == "INVTYPE_SHIELD" or loc == "INVTYPE_HOLDABLE" then
-          if not (mh and mh.equipLoc == "INVTYPE_2HWEAPON") and r.active > act(equippedRecord(17)) then offer(17, r, r.active) end
+          if not (mh and mh.equipLoc == "INVTYPE_2HWEAPON") then
+            local oh = equippedRecord(17)
+            if r.active > act(oh) then offer(17, r, r.active) else keep(17, r, oh) end
+          end
         elseif loc == "INVTYPE_2HWEAPON" and held(17) then
           -- a two-hander would push your raid boss pick out of the off hand
         elseif r.active > act(mh) then
           local note = loc == "INVTYPE_2HWEAPON" and equippedRecord(17) and "your off-hand goes to your bags"
                     or (mh and mh.equipLoc == "INVTYPE_2HWEAPON" and loc ~= "INVTYPE_2HWEAPON") and "leaves your off hand empty" or nil
           offer(16, r, r.active, note)
+        else
+          keep(16, r, mh)
         end
       elseif g == "RANGED" then
-        if r.active > act(equippedRecord(18)) then offer(18, r, r.active) end
+        local rg = equippedRecord(18)
+        if r.active > act(rg) then offer(18, r, r.active) else keep(18, r, rg) end
       elseif SINGLE[g] then
         local slot = SINGLE[g]
         local cur = equippedRecord(slot)
-        if r.active > act(cur) then offer(slot, r, r.active) end
+        if r.active > act(cur) then offer(slot, r, r.active) else keep(slot, r, cur) end
       end
     end
   end
@@ -383,7 +513,41 @@ function SG:Recommend(sitIn)
   end
 
   table.sort(recs, function(a, b) return a.gain > b.gain end)
-  return recs, sit
+  local choices = {}
+  for _, r in ipairs(recs) do choices[#choices + 1] = r end
+  for _, o in ipairs(offers) do
+    if best[o.slot].r ~= o.r then
+      local old = equippedRecord(o.slot)
+      choices[#choices + 1] = { slot = o.slot, item = o.r, replaces = old and old.id, replacesLink = old and old.link,
+                                gain = o.v or 0, why = o.r.why, note = o.note, alt = true }
+    end
+  end
+  table.sort(choices, function(a, b)
+    if a.alt ~= b.alt then return not a.alt end   -- the best per slot first, in recs' order
+    return a.gain > b.gain
+  end)
+  table.sort(more, function(a, b) return a.gain > b.gain end)
+  return recs, sit, choices, more
+end
+
+-- what you're wearing whose bonus is on right now, in slot order: { slot, item = { id, link, data, name }, why }
+-- (the alert lists them under "Already on", so a bag item isn't mistaken for your only gear for the place)
+function SG:WornActive(sitIn)
+  local sit = sitIn or SG:Situation()
+  local out, seen = {}, {}
+  for _, it in ipairs(SG.inv and SG.inv.list or {}) do
+    local s = it.where and it.where.equipped
+    if s and not seen[s] then
+      seen[s] = true
+      local r = equippedRecord(s)
+      if r and r.id == it.id then
+        local v, why = SG:ActiveBonus(r.data, sit)
+        if v > 0 then out[#out + 1] = { slot = s, item = { id = r.id, link = r.link, data = r.data, name = it.name }, why = why, worn = true } end
+      end
+    end
+  end
+  table.sort(out, function(a, b) return a.slot < b.slot end)
+  return out
 end
 
 ------------------------------------------------------------------ keeping it current (silently)
@@ -391,12 +555,15 @@ local lastSig
 local function refresh(reason)
   if InCombatLockdown() then return end         -- pre-pull only
   if not SG.inv or not SG.inv.list then return end
-  local ok, recs, sit = pcall(SG.Recommend, SG)
+  local ok, recs, sit, choices, more = pcall(SG.Recommend, SG)
   if not ok then SG:Debug("scoring error: %s", tostring(recs)); return end
   local parts = {}
-  for _, r in ipairs(recs) do parts[#parts + 1] = r.slot .. "=" .. r.item.id end
+  for _, r in ipairs(choices) do parts[#parts + 1] = r.slot .. "=" .. r.item.id end
   local sig = table.concat(parts, ",")
-  SG.recs = { list = recs, situation = sit }
+  local mparts = {}
+  for _, r in ipairs(more or {}) do mparts[#mparts + 1] = r.slot .. "=" .. r.item.id end
+  sig = sig .. "|" .. table.concat(mparts, ",")
+  SG.recs = { list = recs, situation = sit, choices = choices, more = more or {} }
   if sig ~= lastSig then
     lastSig = sig
     SG:Debug("recommendation (%s): %s", reason or "?", #recs > 0 and sig or "nothing to swap")

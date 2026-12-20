@@ -1,15 +1,17 @@
 -- Options: SG's own settings window (type /sg, or the button in Esc > Options > AddOns).
--- Six pages: Right now (what's boosted where you are), Alerts, Display, Gear sets (your own sets of bonus gear),
+-- Seven pages: Right now (what's boosted where you are), Alerts, Raids, Display, Gear sets (your own sets of bonus gear),
 -- Gear guide (every bonus item and where it drops), Ignored items. Nothing needs typed commands.
 local _, SG = ...
 local S = SG.Style
 local C = S.C
 
 -- type: 16 page titles, 14 headings and names, 13 descriptions and meta. Everything on a 4 px grid.
-local W, H, SIDEBAR, HEADER = 760, 580, 184, 48
+local W, H, SIDEBAR, HEADER = 760, 640, 184, 48
 local PAD_X, PAD_Y = 24, 24
-local ROW_H = 52                -- one settings row (heading and a line of description)
+local ROW_H = 60                -- one settings row (heading and a line of description)
+local LIST_GAP = 8              -- space between the rows of a list (items, sets, the guide)
 local CONTENT_W = W - SIDEBAR - PAD_X * 2
+local PAGE_H = H - HEADER - 1 - PAD_Y * 2
 local MAX_ROWS, MAX_IGNORED = 4, 8
 
 local win            -- the window, built on first open
@@ -65,16 +67,22 @@ local function iconOf(id)
 end
 
 ------------------------------------------------------------------ page: Right now
-local NOW_ROW, NOW_BLOCK = 40, 56   -- an item row; the "where you are" block
+local NOW_ROW, NOW_BLOCK = 48, 56   -- an item row; the "where you are" block
+local NOW_STEP = NOW_ROW + LIST_GAP
 local function itemRow(parent)
   local r = CreateFrame("Frame", nil, parent)
   r:SetSize(CONTENT_W, NOW_ROW)
+  S.Fill(r, 1, 1, 1, 0.03, "BACKGROUND")
   r.icon = r:CreateTexture(nil, "ARTWORK")
   r.icon:SetSize(32, 32)
-  r.icon:SetPoint("LEFT", 0, 0)
+  r.icon:SetPoint("LEFT", 8, 0)
   r.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
   r.equip = S.Button(r, "Equip", 72)
-  r.equip:SetPoint("RIGHT", 0, 0)
+  r.equip:SetPoint("RIGHT", -8, 0)
+  r.on = S.Text(r, 13, C.green)                -- what you're wearing: "Equipped · Bottom trinket" instead of the button
+  r.on:SetPoint("RIGHT", -12, 0)
+  r.on:SetJustifyH("RIGHT")
+  r.on:Hide()
   r.name = S.Text(r, 14, C.text)
   r.name:SetPoint("TOPLEFT", r.icon, "TOPRIGHT", 12, 1)
   r.name:SetPoint("RIGHT", r.equip, "LEFT", -12, 0)
@@ -107,11 +115,11 @@ local function buildNow(page)
   local function section(heading)
     local h = title(page, heading, 14)
     h:SetPoint("TOPLEFT", 0, y)
-    y = y - 14 - 8
+    y = y - 14 - 12
     local rows = {}
     for i = 1, MAX_ROWS do
       rows[i] = itemRow(page)
-      rows[i]:SetPoint("TOPLEFT", 0, y - (i - 1) * NOW_ROW)
+      rows[i]:SetPoint("TOPLEFT", 0, y - (i - 1) * NOW_STEP)
     end
     local empty = S.Text(page, 13, C.dim)
     empty:SetPoint("TOPLEFT", 0, y - 4)
@@ -121,23 +129,33 @@ local function buildNow(page)
   ui.targetHead, ui.targetRows, ui.targetEmpty = section("Boosted against your target")
 end
 
--- which recommendations come from the biome and which from the target
+-- which recommendations come from the biome and which from the target. Every item whose bonus is on is listed:
+-- SG's pick per slot first, then the other choices, then the ones what you wear already beats, then what you're
+-- wearing (marked Equipped).
 local function splitRecs()
-  local recs = SG.recs and SG.recs.list or {}
+  local recs, seen = {}, {}
+  local function add(r) if not seen[r.item.id] then seen[r.item.id] = true; recs[#recs + 1] = r end end
+  for _, r in ipairs(SG.recs and (SG.recs.choices or SG.recs.list) or {}) do add(r) end
+  for _, r in ipairs(SG.recs and SG.recs.more or {}) do add(r) end
   local sit = SG.recs and SG.recs.situation or {}
+  if SG.WornActive and SG.recs then
+    local ok, worn = pcall(SG.WornActive, SG, sit)
+    for _, w in ipairs(ok and worn or {}) do add(w) end
+  end
   local biome, target = {}, {}
   for _, r in ipairs(recs) do
     local d = r.item.data or SG.Items[r.item.id]
     local inBiome = false
     for _, k in ipairs(S.ItemBiomes(d)) do if sit.conds and sit.conds[k] then inBiome = true end end
+    for _, k in ipairs(d and d.conds or {}) do if sit.conds and sit.conds[k] then inBiome = true end end   -- procs, "doubled in ..." 
     if inBiome or r.item.original then biome[#biome + 1] = r else target[#target + 1] = r end
   end
   return biome, target
 end
 
-local function fillRows(rows, list, empty, emptyText)
+local function fillRows(rows, list, empty, emptyText, max)
   for i, r in ipairs(rows) do
-    local rec = list[i]
+    local rec = i <= (max or #rows) and list[i] or nil
     r.rec = rec
     if rec then
       local it = rec.item
@@ -147,7 +165,18 @@ local function fillRows(rows, list, empty, emptyText)
       local q = (C_Item and C_Item.GetItemQualityByID and SG.Safe(C_Item.GetItemQualityByID(it.id))) or (d and d.q)
       r.name:SetTextColor(S.QualityColor(q))
       local why = rec.why and rec.why[1] or ""
+      if rec.worse then why = why .. " · what you wear is boosted more" end
       r.bonus:SetText(why:sub(1, 1):upper() .. why:sub(2))
+      local right = r.equip
+      if rec.worn then
+        local n = SG.SLOTNAME and SG.SLOTNAME[rec.slot] or ""
+        r.on:SetText("Equipped · " .. n:sub(1, 1):upper() .. n:sub(2))
+        r.on:Show(); r.equip:Hide(); right = r.on
+      else
+        r.on:Hide(); r.equip:Show()
+      end
+      r.name:SetPoint("RIGHT", right, "LEFT", -12, 0)
+      r.bonus:SetPoint("RIGHT", right, "LEFT", -12, 0)
       r:Show()
     else
       r:Hide()
@@ -178,17 +207,20 @@ local function refreshNow()
   fillRows(ui.biomeRows, biome, ui.biomeEmpty, key and "Nothing in your bags is boosted here." or "Nothing to swap.")
   local why
   if ctx.inInstance and ctx.instanceType == "raid" then why = "In raids the game hides your target's type. Target a boss: the SG raid button lights up when you carry gear for it."
-  elseif ctx.inInstance then why = "Inside dungeons and raids only biome bonuses count. The game hides your target until the pull."
-  elseif not ctx.target then why = "No target. Boss bonuses only show in the open world."
+  elseif ctx.inInstance then why = "In dungeons only biome bonuses count."
+  elseif not SG.TargetTypesInWorld() then why = "Creature types count against raid bosses only. Alerts > Creature types turns on the open world."
+  elseif not ctx.target then why = "No target. Elites, rares and world bosses count."
   else why = "Nothing in your bags is boosted against this target." end
   -- the target section sits under however many biome rows there are
   local shown = math.max(1, math.min(#biome, MAX_ROWS))
-  local top = -28 - NOW_BLOCK - 16 - 22 - shown * NOW_ROW - 16
+  local top = -28 - NOW_BLOCK - 16 - 26 - shown * NOW_STEP - 16
   ui.targetHead:ClearAllPoints(); ui.targetHead:SetPoint("TOPLEFT", 0, top)
-  for i, r in ipairs(ui.targetRows) do r:ClearAllPoints(); r:SetPoint("TOPLEFT", 0, top - 22 - (i - 1) * NOW_ROW) end
-  ui.targetEmpty:ClearAllPoints(); ui.targetEmpty:SetPoint("TOPLEFT", 0, top - 26)
+  for i, r in ipairs(ui.targetRows) do r:ClearAllPoints(); r:SetPoint("TOPLEFT", 0, top - 26 - (i - 1) * NOW_STEP) end
+  -- only as many target rows as fit on the page
+  local fit = math.floor((PAGE_H + top - 26 + LIST_GAP) / NOW_STEP)
+  ui.targetEmpty:ClearAllPoints(); ui.targetEmpty:SetPoint("TOPLEFT", 0, top - 30)
   ui.targetEmpty:SetWidth(CONTENT_W); ui.targetEmpty:SetWordWrap(true)
-  fillRows(ui.targetRows, target, ui.targetEmpty, why)
+  fillRows(ui.targetRows, target, ui.targetEmpty, why, math.max(1, fit))
 end
 
 ------------------------------------------------------------------ page: Alerts
@@ -222,27 +254,20 @@ local function buildAlerts(page)
   ui.when = S.Segmented(page, WHEN, function(i)
     SG.char.autoSwap = (i == 2) or nil
     SG.db.popupOff = (i == 3)
-    if i ~= 1 then SG:HidePopup() end
+    if i ~= 1 then SG:HidePopup(true) end
     if SG.swap then wipe(SG.swap.dismissed) end
     if SG.CheckPrompt then SG:CheckPrompt() end
     SG:RefreshOptions()
   end)
   -- the first row's text runs to two lines
-  y = row(page, y, "When a bonus turns on", "Ask shows the alert. Swap equips it for you before the pull.", ui.when, 68)
+  y = row(page, y, "When a bonus turns on", "Ask shows the alert. Swap equips it for you before the pull.", ui.when, 76)
 
-  ui.raid = S.Segmented(page, { "Ask", "Off" }, function(i)
-    SG.db.raidBoss = i == 2 and "off" or "ask"
-    if i == 2 then SG:HideRaidPick(); SG:LightRaidButton(nil) end
-    if SG.ScheduleRaidPick then SG.ScheduleRaidPick() end
+  ui.targetTypes = S.Segmented(page, { "Raids only", "Open world too" }, function(i)
+    SG.db.targetTypes = i == 2 and "world" or "raids"
+    if SG.RefreshRecommendation then SG.RefreshRecommendation("creature types setting") end
+    SG:RefreshOptions()
   end)
-  y = row(page, y, "Raid bosses", "A banner when you carry gear for the boss.", ui.raid)
-
-  ui.pullPotions = S.Switch(page, function(v)
-    SG.db.pullPotions = v and true or false
-    if not v then SG:HidePullPrompt() end
-    SG:UpdateRaidButton()
-  end)
-  y = row(page, y, "Potions at the pull", "Names the slaying potion to drink when the fight starts.", ui.pullPotions)
+  y = row(page, y, "Creature types", "Raid bosses only, or open-world elites and rares too.", ui.targetTypes)
 
   ui.putBack = S.Switch(page, function(v)
     SG.db.putBack = v and true or false
@@ -271,13 +296,31 @@ local function buildAlerts(page)
   y = row(page, y, "Sound", "A short chime when the alert appears.", ui.sound)
 end
 
+------------------------------------------------------------------ page: Raids
+local function buildRaids(page)
+  local y = pageTitle(page, "Raids")
+  ui.raid = S.Segmented(page, { "Ask", "Off" }, function(i)
+    SG.db.raidBoss = i == 2 and "off" or "ask"
+    if i == 2 then SG:HideRaidPick(); SG:LightRaidButton(nil) end
+    if SG.ScheduleRaidPick then SG.ScheduleRaidPick() end
+  end)
+  y = row(page, y, "Raid bosses", "A banner when you carry gear for the boss.", ui.raid)
+
+  ui.pullPotions = S.Switch(page, function(v)
+    SG.db.pullPotions = v and true or false
+    if not v then SG:HidePullPrompt() end
+    SG:UpdateRaidButton()
+  end)
+  y = row(page, y, "Potions at the pull", "Names the slaying potion to drink when the fight starts.", ui.pullPotions)
+end
+
 ------------------------------------------------------------------ page: Display
 local function buildDisplay(page)
   local y = pageTitle(page, "Display")
   ui.label = S.Switch(page, function(v) SG.db.showLabel = v; if SG.UpdateLabel then SG:UpdateLabel() end end)
   y = row(page, y, "Biome under minimap", "Shows the biome you're in. Drag it anywhere.", ui.label)
   ui.badges = S.Switch(page, function(v) SG.db.bagBadges = v; if SG.RefreshBadges then SG:RefreshBadges() end end)
-  y = row(page, y, "Biome icons on bag items", "So you don't sell or delete them. Baganator and the default bags.", ui.badges)
+  y = row(page, y, "Bonus icons on bag items", "The biome or creature type, so you don't sell or delete them. Baganator, atrocityEssentials, EllesmereUI and the default bags.", ui.badges)
   ui.tooltip = S.Switch(page, function(v) SG.db.tooltipLine = v end)
   y = row(page, y, "Biome line in tooltips", "Works with every bag addon.", ui.tooltip)
   ui.bagTab = S.Switch(page, function(v)
@@ -305,12 +348,12 @@ local function buildDisplay(page)
     SG:ResetPopupPosition()
     if SG.ResetLabelPosition then SG:ResetLabelPosition() end
   end)
-  ui.size = S.Segmented(page, { "100%", "115%", "130%" }, function(i)
-    SG.db.size = S.SIZES[i]
+  ui.size = S.Slider(page, S.SIZE_MIN, S.SIZE_MAX, 160, "%d%%", function(v)
+    SG.db.size = v
     if not S.ApplyScale() then SG:Print("Size changes when combat ends") end
     if win then win:ClearAllPoints(); win:SetPoint("CENTER") end   -- the window grows from the middle
   end)
-  y = row(page, y, "Size", "Everything SG draws: alerts, the raid button, this window.", ui.size)
+  y = row(page, y, "Size", "Alerts, the raid button and labels. This window stays 75% to 130%.", ui.size, 68)   -- two lines
 
   local r
   y, r = row(page, y, "Move frames", "Grid, snapping and coordinates. Esc or Done to finish.", ctl)
@@ -319,11 +362,10 @@ end
 
 ------------------------------------------------------------------ page: Gear guide
 -- Every item with a biome or creature-type bonus, grouped, with where it comes from (Data\Sources.lua).
-local GUIDE_LIST_W, GUIDE_GAP, GUIDE_ROW_H, GUIDE_ROW_GAP = 184, 16, 60, 4
+local GUIDE_LIST_W, GUIDE_GAP, GUIDE_ROW_H, GUIDE_ROW_GAP = 184, 16, 60, LIST_GAP
 local GUIDE_GROUP_H, GUIDE_TOP = 32, -28 - 16   -- a group row; where the lists start (under the switch and search)
 local GUIDE_ITEMS_W = CONTENT_W - GUIDE_LIST_W - GUIDE_GAP
 local GUIDE_GROUP_ROWS, GUIDE_ITEM_ROWS = 10, 6
-local PAGE_H = H - HEADER - 1 - PAD_Y * 2
 
 local SHORT = { CAVERN = "Caverns", STRONGHOLD = "Strongholds", HAUNTED = "Haunted", VOLCANIC = "Volcanic", SWAMP = "Swamps",
                 SNOWY = "Snowy", MOUNTAIN = "Mountains", WASTELAND = "Wasteland", DESERT = "Desert", FOREST = "Forests" }
@@ -380,6 +422,8 @@ local function guideBonus(e)
     local fx = e.d.fx and e.d.fx[1] and e.d.fx[1].text
     return fx or "Effect while here, no stat bonus", true
   end
+  local t = SG.BonusText and SG.BonusText(s, e.d.b, e.d.guessed)   -- worded like the item: "Attack power tripled"
+  if t then return t:sub(1, 1):upper() .. t:sub(2) end
   local keys = {}
   for k in pairs(s) do keys[#keys + 1] = k end
   table.sort(keys)
@@ -505,7 +549,7 @@ local function buildGuide(page)
   for i = 1, GUIDE_GROUP_ROWS do
     local b = CreateFrame("Button", nil, page)
     b:SetSize(GUIDE_LIST_W, GUIDE_GROUP_H)
-    b:SetPoint("TOPLEFT", 0, top - (i - 1) * (GUIDE_GROUP_H + 2))
+    b:SetPoint("TOPLEFT", 0, top - (i - 1) * (GUIDE_GROUP_H + 4))
     b.sel = S.Fill(b, 1, 1, 1, 0.06, "BACKGROUND"); b.sel:Hide()
     b.hl = S.Fill(b, 1, 1, 1, 0.03, "BORDER"); b.hl:Hide()
     b.glyph = S.Glyph(b, 16)
@@ -621,7 +665,8 @@ refreshGuide = function()
   if kind == "B" then S.SetGlyph(ui.guideGlyph, key, true) else S.SetGlyph(ui.guideGlyph, key, false, C.beige) end
   ui.guideTitle:SetText(key and groupLabel(kind, key) or "")
   ui.guideCount:SetText(guide.query ~= "" and string.format("%d of %d items", #rows, all) or string.format("%d items", all))
-  local note = kind == "M" and "Open world, and raid bosses: you pick from the SG raid button. Not in dungeons."
+  local note = kind == "M" and (SG.TargetTypesInWorld() and "Raid bosses (the SG raid button), and open-world elites, rares and world bosses. Not in dungeons."
+    or "Raid bosses only: you pick from the SG raid button. Alerts > Creature types adds the open world.")
     or (key and key == here and "You're here now.") or ""
   ui.guideNote:SetText(note)
 
@@ -770,7 +815,7 @@ local function buildSets(page)
   for i = 1, SG.MAX_SETS do
     local b = CreateFrame("Button", nil, page)
     b:SetSize(SET_LIST_W, SET_ROW_H)
-    b:SetPoint("TOPLEFT", 0, -(i - 1) * (SET_ROW_H + 4))
+    b:SetPoint("TOPLEFT", 0, -(i - 1) * (SET_ROW_H + LIST_GAP))
     b.bg = S.Fill(b, 1, 1, 1, 0.03, "BACKGROUND")
     b.bar = b:CreateTexture(nil, "ARTWORK")
     b.bar:SetTexture(S.WHITE); b.bar:SetVertexColor(C.bronze[1], C.bronze[2], C.bronze[3], 1)
@@ -846,7 +891,7 @@ local function buildSets(page)
   setsUI.items = {}
   for i = 1, SET_ITEM_ROWS do
     local r = setRow(view, SET_ITEM_H, 28)
-    r:SetPoint("TOPLEFT", 0, -24 - (i - 1) * (SET_ITEM_H + 2))
+    r:SetPoint("TOPLEFT", 0, -24 - (i - 1) * (SET_ITEM_H + LIST_GAP))
     r.icon:SetPoint("LEFT", 6, 0)
     r.remove = CreateFrame("Button", nil, r)
     r.remove:SetSize(24, 24)
@@ -938,7 +983,7 @@ local function buildSets(page)
   setsUI.picks = {}
   for i = 1, PICK_ROWS do
     local r = setRow(pick, PICK_ROW_H, 28)
-    r:SetPoint("TOPLEFT", 0, -64 - (i - 1) * (PICK_ROW_H + 2))
+    r:SetPoint("TOPLEFT", 0, -64 - (i - 1) * (PICK_ROW_H + LIST_GAP))
     r.box = CreateFrame("Frame", nil, r)
     r.box:SetSize(16, 16)
     r.box:SetPoint("LEFT", 8, 0)
@@ -1016,7 +1061,7 @@ refreshSets = function()
     end
   end
   setsUI.new:ClearAllPoints()
-  setsUI.new:SetPoint("TOPLEFT", 0, -#list * (SET_ROW_H + 4) - 4)
+  setsUI.new:SetPoint("TOPLEFT", 0, -#list * (SET_ROW_H + LIST_GAP))
   if #list >= SG.MAX_SETS then setsUI.new:Disable(); setsUI.new:SetAlpha(0.4) else setsUI.new:Enable(); setsUI.new:SetAlpha(1) end
 
   local set = list[setsUI.sel]
@@ -1114,18 +1159,17 @@ local function buildIgnored(page)
   for i = 1, MAX_IGNORED do
     local r = CreateFrame("Frame", nil, page)
     r:SetSize(CONTENT_W, 44)
-    r:SetPoint("TOPLEFT", 0, y - (i - 1) * 44)
+    r:SetPoint("TOPLEFT", 0, y - (i - 1) * (44 + LIST_GAP))
+    S.Fill(r, 1, 1, 1, 0.03, "BACKGROUND")
     r.text = S.Text(r, 14, C.text)
-    r.text:SetPoint("LEFT", 0, 0)
+    r.text:SetPoint("LEFT", 12, 0)
     r.remove = S.Button(r, "Allow again", 112)
-    r.remove:SetPoint("RIGHT", 0, 0)
+    r.remove:SetPoint("RIGHT", -8, 0)
     r.remove:SetScript("OnClick", function()
       if r.itemID and SG.char.ignore then SG.char.ignore[r.itemID] = nil end
       if SG.RefreshRecommendation then SG.RefreshRecommendation("unignore") end
       SG:RefreshOptions()
     end)
-    local line = S.Hairline(r)
-    line:SetPoint("BOTTOMLEFT"); line:SetPoint("BOTTOMRIGHT")
     r:Hide()
     ui.ign[i] = r
   end
@@ -1138,6 +1182,7 @@ end
 local PAGES = {
   { key = "now", label = "Right now", build = buildNow, refresh = refreshNow },
   { key = "alerts", label = "Alerts", build = buildAlerts },
+  { key = "raids", label = "Raids", build = buildRaids },
   { key = "display", label = "Display", build = buildDisplay },
   { key = "sets", label = "Gear sets", build = buildSets },
   { key = "guide", label = "Gear guide", build = buildGuide },
@@ -1162,7 +1207,7 @@ local function build()
   win = CreateFrame("Frame", "SituationalGearWindow", UIParent)
   win:SetSize(W, H)
   win:SetPoint("CENTER")
-  S.Scaled(win)
+  S.Scaled(win, 0.75, 1.3)        -- Display > Size, but always readable and on screen
   win:SetFrameStrata("DIALOG")
   win:SetToplevel(true)
   win:EnableMouse(true)
@@ -1266,12 +1311,14 @@ function SG:RefreshOptions()
       seg.desc:SetText(pairDesc(group))
     end
     ui.sound:SetChecked(SG.db.sound)
-    ui.raid:Select(SG.db.raidBoss == "off" and 2 or 1)
-    ui.pullPotions:SetChecked(SG.db.pullPotions ~= false)
+    ui.targetTypes:Select(SG.TargetTypesInWorld() and 2 or 1)
     ui.putBack:SetChecked(SG.db.putBack ~= false)
     local ni = 1
     for i, k in ipairs(NOTES) do if SG.db.notes == k then ni = i end end
     ui.notes:Select(ni)
+  elseif ui.page == "raids" then
+    ui.raid:Select(SG.db.raidBoss == "off" and 2 or 1)
+    ui.pullPotions:SetChecked(SG.db.pullPotions ~= false)
   elseif ui.page == "display" then
     ui.label:SetChecked(SG.db.showLabel)
     ui.badges:SetChecked(SG.db.bagBadges)
@@ -1280,9 +1327,7 @@ function SG:RefreshOptions()
     ui.bagTab:SetChecked(SG.db.bagTab ~= false)
     ui.charTab:SetChecked(SG.db.charTab ~= false)
     ui.unlock:SetLabel(SG:Unlocked() and "Lock" or "Unlock")
-    local si = 1
-    for i, n in ipairs(S.SIZES) do if tonumber(SG.db.size) == n then si = i end end
-    ui.size:Select(si)
+    ui.size:SetValue(tonumber(SG.db.size) or 100)
     ui.moveDesc:SetText(SG.Mover.EUI() and "Opens EllesmereUI's Unlock Mode, under Situational Gear."
       or "Grid, snapping and coordinates. Esc or Done to finish.")
   elseif ui.page == "guide" then

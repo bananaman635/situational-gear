@@ -13,6 +13,7 @@ Data\Biomes.lua
 Data\Areas.lua
 Data\CreatureTypes.lua
 Data\Items.lua
+Data\Effects.lua
 Data\Sources.lua
 Data\RaidBosses.lua
 Data\Consumables.lua

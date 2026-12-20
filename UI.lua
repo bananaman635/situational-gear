@@ -1,6 +1,8 @@
 -- UI: the one alert. A bar beside the screen centre: item icon, its name, which bonus is on, and Equip.
 -- Shown only out of combat, only when something changed. Click Equip, right-click (or the x) for "not now",
 -- shift-click to never suggest that item again. Drag it anywhere while frames are unlocked (/sg > Display).
+-- Several items with a bonus on ("Forest & Grassland, 2 items have a bonus here"): Choose opens a list under
+-- the alert, one row per item, each with its own Equip.
 local _, SG = ...
 local S = SG.Style
 local C = S.C
@@ -55,9 +57,25 @@ SG._alertReason = reasonOf
 ------------------------------------------------------------------ the frame
 -- default spot: the alert's centre 382 px right of and 7 px below the screen centre (EllesmereUI's coordinates)
 local DEFAULT_X, DEFAULT_Y = 382, -7
--- size: 360x64. A 64 icon, then the panel 4 to its right: text 12 in from its edge, three lines (16 / 14 / 13)
-local W, H, GAP, PAD = 360, 64, 4, 12
+-- size: 360x64, flush: a 64 icon at the left edge, the panel right against it (text 12 in, three lines
+-- 16 / 14 / 13), a dark line between the two and one hairline round the whole box
+local W, H, GAP, PAD = 360, 64, 0, 12
 SG.ALERT_SIZE = { w = W, h = H, gap = GAP, pad = PAD }   -- the raid banner and pull prompt match it (RaidUI.lua)
+
+-- The look every SG alert shares (this one and its notes, the pull prompt in RaidUI.lua; the raid banner's
+-- picture is drawn the same way by tools/make_raid_media.py): a dark line down the icon's right edge, and a
+-- hairline round the whole box drawn above everything in it.
+function SG.FlushChrome(frame, icon)
+  local sep = CreateFrame("Frame", nil, frame)
+  sep:SetAllPoints(icon)
+  local e = S.Border(sep, 0, 0, 0, 0.8, "OVERLAY")
+  e[1]:Hide(); e[2]:Hide(); e[3]:Hide()           -- only the right edge: [1] top, [2] bottom, [3] left, [4] right
+  local edge = CreateFrame("Frame", nil, frame)
+  edge:SetAllPoints(frame)
+  edge:SetFrameLevel((frame:GetFrameLevel() or 0) + 10)
+  edge.lines = S.Border(edge, 1, 1, 1, 0.07, "OVERLAY")
+  return sep, edge
+end
 
 local function build()
   f = CreateFrame("Button", "SituationalGearPopup", UIParent)
@@ -70,9 +88,7 @@ local function build()
   f.icon:SetSize(H, H)
   f.icon:SetPoint("LEFT")
   f.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-  local iconFrame = CreateFrame("Frame", nil, f)
-  iconFrame:SetAllPoints(f.icon)
-  S.Border(iconFrame, 0, 0, 0, 1, "OVERLAY")
+  f.sep, f.edge = SG.FlushChrome(f, f.icon)
   -- a green edge that flashes on the icon when the swap is confirmed
   f.flash = CreateFrame("Frame", nil, f)
   f.flash:SetAllPoints(f.icon)
@@ -125,6 +141,7 @@ local function build()
   f.swap:SetScript("OnClick", function()
     if f.done or f.sample then return end
     if f.note then SG:UndoNote(); return end
+    if f.group then SG:ToggleAlertList(); return end
     if f.test then SG:PopupResult({ "test" }); return end   -- test alert: show the result, equip nothing
     if IsShiftKeyDown and IsShiftKeyDown() and f.first then SG:Ignore(tostring(f.first.item.id), true); return end
     SG:AcceptPrompt()
@@ -160,7 +177,11 @@ local function build()
 
   f:SetScript("OnEnter", function(self)
     self.later:SetAlpha(1)
-    if self.first and not self.sample and GameTooltip then
+    if self.group and not self.sample and GameTooltip then
+      GameTooltip:SetOwner(self, "ANCHOR_BOTTOM", 0, -4)
+      GameTooltip:AddLine("Click: choose what to equip.  Right-click: not now.", C.dim[1], C.dim[2], C.dim[3], true)
+      GameTooltip:Show()
+    elseif self.first and not self.sample and GameTooltip then
       GameTooltip:SetOwner(self, "ANCHOR_BOTTOM", 0, -4)
       if self.first.item.link then GameTooltip:SetHyperlink(self.first.item.link) else GameTooltip:SetItemByID(self.first.item.id) end
       GameTooltip:AddLine(self.note and "Right-click: close." or "Right-click: not now.  Shift-click: never suggest this item.", C.dim[1], C.dim[2], C.dim[3], true)
@@ -173,8 +194,12 @@ local function build()
   end)
   f:SetScript("OnClick", function(self, button)
     if self.sample then return end
-    if self.test or self.note then if button == "RightButton" then SG:HidePopup(true) end return end
+    if self.test or self.note then
+      if button == "RightButton" then SG:HidePopup(true) elseif self.group then SG:ToggleAlertList() end
+      return
+    end
     if button == "RightButton" then SG:DismissPrompt()
+    elseif self.group then SG:ToggleAlertList()
     elseif IsShiftKeyDown and IsShiftKeyDown() and self.first then SG:Ignore(tostring(self.first.item.id), true) end
   end)
 
@@ -182,6 +207,8 @@ local function build()
     if on and (not self:IsShown() or self.leaving) then
       stopMotion(); self.leaving = nil
       self.sample = true
+      self.group, self.picked = nil, nil
+      if self.list then self.list:Hide() end
       self.icon:SetTexture(134400)
       self.name:SetText("Situational Gear"); self.name:SetTextColor(C.text[1], C.text[2], C.text[3])
       self.sub:SetText("Alert position"); self.subTail:SetText(""); self.swap.text:SetText(""); self.swap:SetWidth(PAD)
@@ -269,6 +296,8 @@ end
 
 -- instant: no motion (entering combat)
 local function leave(instant)
+  if f.list then f.list:Hide() end
+  f.picked = nil                               -- what was equipped from this group
   if instant or not f:IsShown() then
     stopMotion(); f:Hide(); f:SetAlpha(1); f.leaving = nil
     SG:Fire("ALERT_GONE")
@@ -280,28 +309,446 @@ local function leave(instant)
 end
 
 ------------------------------------------------------------------ public API (used by Swap.lua and Commands.lua)
+------------------------------------------------------------------ the list of choices (several items with a bonus on)
+-- Under the alert (above it when the alert sits near the bottom of the screen). One row per item: icon, name,
+-- its bonus and slot, and Equip. Equipping one leaves the rest: SG works the choices out again afterwards.
+-- Items with two slots to go in (rings, trinkets, a one-hander when you dual wield) show what you're wearing in
+-- both instead of Equip: click the one to take off. SG's own pick is outlined; clicking the row picks that one.
+local ROW, ROW_GAP, LIST_PAD = 56, 4, 4
+local SLOT_BTN = 28
+local PAIR_SLOTS = { TRINKET = { 13, 14 }, FINGER = { 11, 12 } }
+local PAIR_CAPS = { TRINKET = { "Top", "Bottom" }, FINGER = { "Top", "Bottom" }, WEAPON = { "Main", "Off" } }
+local PAIR_WHAT = { TRINKET = "trinket", FINGER = "ring", WEAPON = "hand" }
+
+local function equipLocOf(id)
+  if not id then return nil end
+  local _, _, _, loc = C_Item.GetItemInfoInstant(id)
+  return loc
+end
+
+-- the two slots an item could go in, or nil when it has one (a head, a cloak, a two-hander, a shield...)
+local function pairOf(c)
+  if not c or c.item.original then return nil end      -- "Put back" goes where it came from
+  local it = c.item
+  local g = it.group or (it.data and it.data.slot)
+  if PAIR_SLOTS[g] then return PAIR_SLOTS[g], g end
+  if g == "WEAPON" and (it.equipLoc or equipLocOf(it.id)) == "INVTYPE_WEAPON" then
+    local off = equipLocOf(SG.Safe(GetInventoryItemID("player", 17)))
+    if off == "INVTYPE_WEAPON" or off == "INVTYPE_WEAPONOFFHAND" then return { 16, 17 }, "WEAPON" end  -- you dual wield
+  end
+end
+
+local function slotName(slot)
+  local n = SG.SLOTNAME and SG.SLOTNAME[slot]
+  return n and (n:sub(1, 1):upper() .. n:sub(2)) or ""
+end
+
+local function paintEquip(r, text, c)
+  r.equip:SetText(text)
+  r.equip:SetTextColor(c[1], c[2], c[3])
+end
+
+-- Picks stay in the list as "Equipped" (f.picked) while the rest can still be put on. A group alert stays up
+-- until you close it (the x or right-click): equipping, the refresh each equip causes, even the bonus ending
+-- don't take it away. Only combat (and a raid boss banner) hides it.
+local function markPicked(c)
+  f.picked = f.picked or {}
+  for _, p in ipairs(f.picked) do if p.item.id == c.item.id then return end end
+  f.picked[#f.picked + 1] = c
+end
+
+local function isPicked(id)
+  for _, p in ipairs(f.picked or {}) do if p.item.id == id then return true end end
+  return false
+end
+
+-- picked and still worn (a later pick for the same slot takes it off again): returns the slot it's in
+local function isOn(c)
+  if not isPicked(c.item.id) then return nil end
+  if f.test then
+    for _, p in ipairs(f.picked) do if p.item.id == c.item.id then return p.slot end end
+  end
+  for _, s in ipairs(pairOf(c) or { c.slot }) do
+    if SG.Safe(GetInventoryItemID("player", s)) == c.item.id then return s end
+  end
+  return nil
+end
+
+-- gear you're wearing whose bonus is on, other than what's in the list (asked fresh each time: equipping from the
+-- list can take one of them off). Tests leave your real gear out.
+local function wornNow()
+  if f.test or not SG.WornActive then return {} end
+  local ok, worn = pcall(SG.WornActive, SG, f.sit)
+  if not ok then return {} end
+  local inList = {}
+  for _, c in ipairs(f.choices or {}) do inList[c.item.id] = true end
+  local out = {}
+  for _, w in ipairs(worn) do if not inList[w.item.id] then out[#out + 1] = w end end
+  return out
+end
+
+-- the group's second line: how many have a bonus, or how many of them you've put on; the third: where they are
+local function groupSub()
+  local choices, on = f.choices or {}, 0
+  for _, c in ipairs(choices) do if isOn(c) then on = on + 1 end end
+  local worn = wornNow()
+  f.sub:SetText(on > 0 and string.format("%d of %d equipped", on, #choices)
+    or string.format("%d items have a bonus %s", #choices + #worn, f.groupHere and "here" or "now"))
+  if #worn > 0 then
+    f.subTail:SetText(string.format("%d in your bags, %d already on", #choices, #worn))
+  else
+    local names = {}
+    for _, c in ipairs(choices) do names[#names + 1] = itemName(c.item) end
+    f.subTail:SetText(table.concat(names, ", "))
+  end
+  if f.mark and f.mark.more then f.mark.more:SetText(tostring(#choices + #worn)) end
+end
+
+local fillList
+
+-- slot: where to put it (one of its two slots); nil: where SG would (c.slot)
+local function equipChoice(r, slot)
+  local c = r.choice
+  if not c or r.done or f.sample or f.done then return end
+  local slots = pairOf(c)
+  if slots and not slot then slot = (c.slot == slots[1] or c.slot == slots[2]) and c.slot or slots[1] end  -- the row: SG's pick
+  local pick = c
+  if slot and slot ~= c.slot then              -- you chose the other one to take off
+    local old = SG.Safe(GetInventoryItemID("player", slot))
+    pick = { slot = slot, item = c.item, replaces = old, replacesLink = old and SG.Safe(GetInventoryItemLink("player", slot)),
+             gain = c.gain, why = c.why, note = c.note }
+  end
+  if f.test then                               -- a test equips nothing
+    markPicked(pick); r.hl:Hide(); groupSub(); fillList()
+    return
+  end
+  if InCombatLockdown() then return end
+  markPicked(pick)                             -- before the equip: the refresh it causes keeps the group open
+  local function failed()
+    for i, p in ipairs(f.picked or {}) do if p == pick then table.remove(f.picked, i); break end end
+    if r.choice == c then r.failed = true; fillList() end
+  end
+  local tried = SG:ApplyRecommendation({ pick }, function(ok)
+    if #ok > 0 then
+      r.hl:Hide()
+      if f.group then groupSub(); fillList() end
+    else
+      failed()
+    end
+  end)
+  if tried == 0 then failed() end
+end
+
+local function slotTooltip(b)   -- the worn item, and what clicking does
+  local r = b.row
+  local c, id = r.choice, SG.Safe(GetInventoryItemID("player", b.slot))
+  if not (c and GameTooltip) then return end
+  GameTooltip:SetOwner(b, "ANCHOR_RIGHT", 4, 0)
+  if id then
+    local link = SG.Safe(GetInventoryItemLink("player", b.slot))
+    if link then GameTooltip:SetHyperlink(link) else GameTooltip:SetItemByID(id) end
+  else
+    GameTooltip:AddLine("Empty", C.text[1], C.text[2], C.text[3])
+  end
+  if r.done then
+    GameTooltip:AddLine(id == c.item.id and "Equipped here." or "", C.green[1], C.green[2], C.green[3], true)
+  else
+    GameTooltip:AddLine(string.format("Click to put %s here%s.", itemName(c.item), id and " instead" or ""), C.beige[1], C.beige[2], C.beige[3], true)
+  end
+  GameTooltip:Show()
+end
+
+-- one of a row's two worn-item buttons. The row supplies .choice, .done, .onSlot(slot) and .repaint()
+-- (the alert's list here, the raid button's list in RaidUI.lua).
+local function slotButton(r, size)
+  local b = CreateFrame("Button", nil, r)
+  b.row = r
+  b:SetSize(size or SLOT_BTN, size or SLOT_BTN)
+  b.bg = S.Fill(b, 1, 1, 1, 0.04, "BACKGROUND")
+  b.icon = b:CreateTexture(nil, "ARTWORK")
+  b.icon:SetPoint("TOPLEFT", 1, -1); b.icon:SetPoint("BOTTOMRIGHT", -1, 1)
+  b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+  b.edge = S.Border(b, C.beige[1], C.beige[2], C.beige[3], 1, "OVERLAY")
+  b.cap = S.Text(b, 12, C.sub, true)
+  b.cap:SetPoint("TOP", b, "BOTTOM", 0, -2)
+  b:RegisterForClicks("LeftButtonUp")
+  b:SetScript("OnEnter", function(self)
+    if not self.row.done then self.edge:Show(); self.edge:SetColor(C.beige[1], C.beige[2], C.beige[3], 1); self.icon:SetAlpha(1) end
+    slotTooltip(self)
+  end)
+  b:SetScript("OnLeave", function(self) if GameTooltip then GameTooltip:Hide() end; if self.row.repaint then self.row.repaint() end end)
+  b:SetScript("OnClick", function(self) if not self.row.done and self.row.onSlot then self.row.onSlot(self.slot) end end)
+  return b
+end
+
+-- the two worn-item buttons on a row: what's in each slot, SG's pick outlined, where it went green
+-- on: the slot it's worn in (nil: not on)
+local function paintSlots(r, c, slots, g, on)
+  for i, b in ipairs(r.slots) do
+    local s = slots[i]
+    b.slot = s
+    local id = SG.Safe(GetInventoryItemID("player", s))
+    if on == s then id = c.item.id end          -- (a test equips nothing: show it there anyway)
+    b.icon:SetTexture(id and iconOf(id) or nil)
+    b.icon:SetShown(id ~= nil)
+    b.cap:SetText(PAIR_CAPS[g][i])
+    if on == s then
+      b.edge:Show(); b.edge:SetColor(C.green[1], C.green[2], C.green[3], 1); b.icon:SetAlpha(1)
+      b.cap:SetTextColor(C.green[1], C.green[2], C.green[3])
+    elseif on then
+      b.edge:Hide(); b.icon:SetAlpha(0.35); b.cap:SetTextColor(C.dim[1], C.dim[2], C.dim[3])
+    else
+      local auto = s == c.slot
+      if auto then b.edge:Show(); b.edge:SetColor(C.beige[1], C.beige[2], C.beige[3], 0.7) else b.edge:Hide() end
+      b.icon:SetAlpha(auto and 1 or 0.6)
+      b.cap:SetTextColor(C.sub[1], C.sub[2], C.sub[3])
+    end
+    b:Show()
+  end
+end
+
+local function listRow(i)
+  local l = f.list
+  if l.rows[i] then return l.rows[i] end
+  local r = CreateFrame("Button", nil, l)
+  r:SetHeight(ROW)                             -- placed by fillList (the sections move rows down)
+  r:RegisterForClicks("LeftButtonUp")
+  r.bg = S.Fill(r, 1, 1, 1, 0.03, "BACKGROUND")
+  r.hl = S.Fill(r, 1, 1, 1, 0.05, "BORDER"); r.hl:Hide()
+  r.icon = r:CreateTexture(nil, "ARTWORK")
+  r.icon:SetSize(32, 32)
+  r.icon:SetPoint("LEFT", 8, 0)
+  r.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+  r.wornEdge = CreateFrame("Frame", nil, r)    -- a green frame round the icon of gear you're wearing
+  r.wornEdge:SetPoint("TOPLEFT", r.icon, "TOPLEFT", -1, 1); r.wornEdge:SetPoint("BOTTOMRIGHT", r.icon, "BOTTOMRIGHT", 1, -1)
+  S.Border(r.wornEdge, C.green[1], C.green[2], C.green[3], 1, "OVERLAY")
+  r.wornEdge:Hide()
+  r.equip = S.Text(r, 14, C.beige, true)
+  r.equip:SetPoint("RIGHT", -PAD, 0)
+  r.equip:SetJustifyH("RIGHT")
+  r.slots = { slotButton(r), slotButton(r) }   -- [top][bottom] at the right, 12 apart, nudged up for their captions
+  r.onSlot = function(slot) equipChoice(r, slot) end
+  r.repaint = function() fillList() end
+  r.slots[2]:SetPoint("RIGHT", -PAD, 6)
+  r.slots[1]:SetPoint("RIGHT", r.slots[2], "LEFT", -12, 0)
+  r.name = S.Text(r, 14, C.text, true)
+  r.name:SetPoint("TOPLEFT", r.icon, "TOPRIGHT", 12, 1)
+  r.sub = S.Text(r, 13, C.sub, true)
+  r.sub:SetPoint("BOTTOMLEFT", r.icon, "BOTTOMRIGHT", 12, -1)
+  r:SetScript("OnEnter", function(self)
+    if self.worn then                          -- gear you're wearing: its tooltip, nothing to click
+      local it = self.worn.item
+      if GameTooltip then
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT", 4, 0)
+        if it.link then GameTooltip:SetHyperlink(it.link) else GameTooltip:SetItemByID(it.id) end
+        GameTooltip:AddLine("You're wearing it, and its bonus is on.", C.green[1], C.green[2], C.green[3], true)
+        GameTooltip:Show()
+      end
+      return
+    end
+    if not self.done then self.hl:Show() end
+    local it = self.choice and self.choice.item
+    if it and GameTooltip then
+      GameTooltip:SetOwner(self, "ANCHOR_RIGHT", 4, 0)
+      if it.link then GameTooltip:SetHyperlink(it.link) else GameTooltip:SetItemByID(it.id) end
+      local _, g = pairOf(self.choice)
+      GameTooltip:AddLine(g and string.format("Click a %s on the right to choose which comes off, or here for the outlined one.", PAIR_WHAT[g])
+        or "Click to equip it.", C.dim[1], C.dim[2], C.dim[3], true)
+      GameTooltip:Show()
+    end
+  end)
+  r:SetScript("OnLeave", function(self) self.hl:Hide(); if GameTooltip then GameTooltip:Hide() end end)
+  r:SetScript("OnClick", function(self) if not self.worn then equipChoice(self) end end)
+  l.rows[i] = r
+  return r
+end
+
+local HEAD_H = 22                              -- a section heading ("In your bags", "Already on")
+local function heading(i)
+  local l = f.list
+  l.heads = l.heads or {}
+  if not l.heads[i] then l.heads[i] = S.Text(l, 12, C.sub, true) end
+  return l.heads[i]
+end
+
+function fillList()
+  local l, choices = f.list, f.choices or {}
+  local worn = wornNow()
+  local sections = #worn > 0
+  local y = LIST_PAD
+  local function place(r)
+    r:ClearAllPoints()
+    r:SetPoint("TOPLEFT", LIST_PAD, -y); r:SetPoint("RIGHT", -LIST_PAD, 0)
+    y = y + ROW + ROW_GAP
+  end
+  local function head(i, text)
+    local h = heading(i)
+    h:SetText(text); h:ClearAllPoints(); h:SetPoint("TOPLEFT", LIST_PAD + 8, -(y + 6)); h:Show()
+    y = y + HEAD_H
+  end
+  if sections then head(1, "In your bags") elseif l.heads then for _, h in ipairs(l.heads) do h:Hide() end end
+  for i, c in ipairs(choices) do
+    local r = listRow(i)
+    place(r)
+    r.worn = nil; r.wornEdge:Hide(); r.bg:SetColorTexture(1, 1, 1, 0.03)
+    if r.choice ~= c or (r.choice and r.choice.item.id ~= c.item.id) then r.done, r.failed = nil, nil end
+    local on = isOn(c)
+    r.done = on and true or nil
+    r.choice = c
+    r.icon:SetTexture(iconOf(c.item.id))
+    r.name:SetText(itemName(c.item))
+    r.name:SetTextColor(S.QualityColor(qualityOf(c.item)))
+    local slots, g = pairOf(c)
+    local right = slots and r.slots[1] or r.equip
+    r.name:SetPoint("RIGHT", right, "LEFT", -12, 0)
+    r.sub:SetPoint("RIGHT", right, "LEFT", -12, 0)
+    local why = c.item.original and "Your usual item, bonus over" or ((c.why and c.why[1]) or "Bonus active")
+    if slots then
+      r.equip:Hide()
+      paintSlots(r, c, slots, g, on)
+      if on then
+        r.sub:SetText(string.format("Equipped · %s", slotName(on))); r.sub:SetTextColor(C.green[1], C.green[2], C.green[3])
+      elseif r.failed then
+        r.sub:SetText("Can't equip"); r.sub:SetTextColor(C.red[1], C.red[2], C.red[3])
+      else
+        r.sub:SetText(why:sub(1, 1):upper() .. why:sub(2)); r.sub:SetTextColor(C.sub[1], C.sub[2], C.sub[3])
+      end
+    else
+      for _, b in ipairs(r.slots) do b:Hide() end
+      r.equip:Show()
+      r.sub:SetText(why:sub(1, 1):upper() .. why:sub(2) .. " · " .. slotName(c.slot)); r.sub:SetTextColor(C.sub[1], C.sub[2], C.sub[3])
+      if on then paintEquip(r, "Equipped", C.green)
+      elseif r.failed then paintEquip(r, "Can't equip", C.red)
+      else paintEquip(r, c.item.original and "Put back" or "Equip", C.beige) end
+    end
+    r:Show()
+  end
+  -- what you're wearing whose bonus is on: shown, not clickable
+  if sections then
+    y = y - ROW_GAP + 4
+    head(2, "Already on")
+  end
+  for j, w in ipairs(worn) do
+    local r = listRow(#choices + j)
+    place(r)
+    r.choice, r.done, r.failed, r.worn = nil, true, nil, w
+    r.hl:Hide()
+    r.bg:SetColorTexture(155 / 255, 210 / 255, 127 / 255, 0.06)
+    r.wornEdge:Show()
+    r.icon:SetTexture(iconOf(w.item.id))
+    r.name:SetText(itemName(w.item))
+    r.name:SetTextColor(S.QualityColor(qualityOf(w.item)))
+    for _, b in ipairs(r.slots) do b:Hide() end
+    r.equip:Show()
+    r.name:SetPoint("RIGHT", r.equip, "LEFT", -12, 0)
+    r.sub:SetPoint("RIGHT", r.equip, "LEFT", -12, 0)
+    local why = (w.why and w.why[1]) or "Bonus active"
+    r.sub:SetText(why:sub(1, 1):upper() .. why:sub(2) .. " · " .. slotName(w.slot)); r.sub:SetTextColor(C.sub[1], C.sub[2], C.sub[3])
+    paintEquip(r, "Equipped", C.green)
+    r:Show()
+  end
+  local n = #choices + #worn
+  for i = n + 1, #l.rows do l.rows[i]:Hide(); l.rows[i].choice, l.rows[i].done, l.rows[i].worn = nil, nil, nil end
+  local h = y - ROW_GAP + LIST_PAD
+  l:SetHeight(h)
+  -- right under the alert (no gap, one piece with it), or right above it when there's no room below
+  l:ClearAllPoints()
+  local bottom = f:GetBottom()                 -- in the alert's own units, like h
+  local below = not (type(bottom) == "number" and bottom - h < 0)
+  if below then l:SetPoint("TOPLEFT", f, "BOTTOMLEFT", 0, 0) else l:SetPoint("BOTTOMLEFT", f, "TOPLEFT", 0, 0) end
+  l.edge[1]:SetShown(not below); l.edge[2]:SetShown(below)
+end
+
+local function buildList()
+  local l = CreateFrame("Frame", nil, f)       -- a child of the alert: it moves, fades and scales with it
+  l:SetWidth(W)
+  l:EnableMouse(true)
+  S.Fill(l, 8 / 255, 6 / 255, 5 / 255, 0.94)
+  l.edge = S.Border(l, 1, 1, 1, 0.06)          -- [1] top, [2] bottom: the side touching the alert is left off
+  l.rows = {}
+  l:Hide()
+  f.list = l
+end
+
+-- shared with the raid button's list (RaidUI.lua): which two slots an item fits, and the worn-item buttons
+SG.SlotPair = { slots = pairOf, button = slotButton, paint = paintSlots }
+
+function SG:ToggleAlertList()
+  if not f or not f.group or f.sample then return end
+  if not f.list then buildList() end
+  if f.list:IsShown() then f.list:Hide(); return end
+  if GameTooltip then GameTooltip:Hide() end
+  fillList()
+  f.list:Show()
+end
+
+function SG:AlertListShown() return f and f.list and f.list:IsShown() and f:IsShown() and true or false end
+
+-- what the choices are about: "Forest & Grassland" (or two labels), and "here" when it's all biomes
+local function groupTitle(choices, sit)
+  local labels, seen, here = {}, {}, true
+  for _, c in ipairs(choices) do
+    local label = c.item.original and "Put back" or reasonOf(c, sit)
+    if not seen[label] then seen[label] = true; labels[#labels + 1] = label end
+  end
+  if sit and ((sit.types and next(sit.types)) or (sit.fams and next(sit.fams))) then here = false end
+  return table.concat(labels, " · ", 1, math.min(#labels, 2)), here
+end
+
 function SG:ShowPopup(recs)
   if not f then build() end
   local list = recs and recs.list or {}
-  local first = list[1]
+  local choices = recs and recs.choices or list
+  local first = list[1] or choices[1]
   if not first then SG:HidePopup(); return end
   local wasShown = f:IsShown() and not f.sample and not f.leaving
   if f.sample then stopMotion(); f:Hide() end
+  -- a group alert keeps its rows while it's up (picked ones say Equipped), with the newest offer for each item
+  if wasShown and f.group then
+    local merged, seen = {}, {}
+    local function add(c) if not seen[c.item.id] then seen[c.item.id] = true; merged[#merged + 1] = c end end
+    local fresh = {}
+    for _, c in ipairs(choices) do fresh[c.item.id] = c end
+    for _, c in ipairs(f.choices or {}) do
+      if isOn(c) then add(c) else add(fresh[c.item.id] or c) end
+    end
+    for _, c in ipairs(choices) do add(c) end
+    choices = merged
+  else
+    f.picked = nil
+  end
   f.sample, f.done, f.first, f.test = nil, nil, first, recs.test
   SG._clearNote()
   if SG._hideRaidBanner then SG._hideRaidBanner() end   -- a bonus that is on goes before the raid boss banner
 
   f.icon:SetTexture(iconOf(first.item.id))
-  f.name:SetText(itemName(first.item))
-  f.name:SetTextColor(S.QualityColor(qualityOf(first.item)))
-
-  local label, extra = reasonOf(first, recs.situation)
-  local tail = extra or "bonus active"
-  if #list > 1 then tail = tail .. string.format(" · +%d more", #list - 1) end
-  f.sub:SetText(label)
-  f.subTail:SetText(tail)
-
-  f.swap.text:SetText(#list > 1 and "Equip all" or "Equip")
+  f.sit = recs.situation
+  f.choices = choices                          -- (wornNow leaves these out)
+  local worn = wornNow()
+  -- several items, or one plus gear you're wearing whose bonus is on too: a group, with the worn ones under "Already on"
+  f.group = (#choices > 1 or (#worn > 0 and not first.item.original)) or nil
+  f.choices = f.group and choices or nil
+  if f.group then
+    local all = {}
+    for _, c in ipairs(choices) do all[#all + 1] = c end
+    for _, w in ipairs(worn) do all[#all + 1] = w end
+    local title, here = groupTitle(all, recs.situation)
+    f.name:SetText(title)
+    f.name:SetTextColor(C.text[1], C.text[2], C.text[3])
+    f.groupHere = here
+    f.mark:Show()
+    groupSub()
+    f.swap.text:SetText("Choose")
+    if f.list and f.list:IsShown() then fillList() end
+  else
+    if f.list then f.list:Hide() end
+    f.name:SetText(itemName(first.item))
+    f.name:SetTextColor(S.QualityColor(qualityOf(first.item)))
+    local label, extra = reasonOf(first, recs.situation)
+    f.sub:SetText(label)
+    f.subTail:SetText(extra or "bonus active")
+    f.swap.text:SetText("Equip")
+  end
   f.swap.text:SetTextColor(C.beige[1], C.beige[2], C.beige[3])
   f.swap:SetWidth(math.floor((f.swap.text:GetStringWidth() or 32) + PAD * 2 + 0.5))
 
@@ -327,10 +774,12 @@ function SG:PopupResult(ok)
   C_Timer.After(1.6, function() if f.done then f.done, f.test = nil, nil; leave() end end)
 end
 
--- force: close it even while it shows "Equipped" or a test. instant: no motion (entering combat)
-function SG:HidePopup(force, instant)
+-- force: close it even while it shows "Equipped" or a test. instant: no motion (entering combat).
+-- byUser: you closed it (the x, right-click): the only thing that closes a group alert, apart from force.
+function SG:HidePopup(force, instant, byUser)
   if not f or f.sample then return end
   if (f.done or f.test or f.note) and not force then return end   -- "Equipped", tests and notes close themselves
+  if not force and not byUser and f.group and f:IsShown() and not f.leaving then return end   -- a group waits for the x
   f.done, f.test = nil, nil
   SG._clearNote()
   leave(instant)
@@ -390,7 +839,8 @@ function SG:ShowNote(note)
   if f.sample then return end
   if f.leaving then stopMotion(); f.leaving = nil; f:Hide() end
   local wasShown = f:IsShown()
-  f.done, f.first = nil, { item = note.items[1] }
+  f.done, f.first, f.group, f.choices, f.picked = nil, { item = note.items[1] }, nil, nil, nil
+  if f.list then f.list:Hide() end
   SG._clearNote()
   if SG._hideRaidBanner then SG._hideRaidBanner() end   -- the note takes the alert's spot
   f.note, f.test = note, note.test
@@ -502,7 +952,7 @@ function SG:TestAlert()
   local key = order[(testN - 1) % #order + 1]
   local ids = itemsFor(key)
   local list = {}
-  for i = 1, (testN % 3 == 0 and math.min(2, #ids) or 1) do       -- every third test shows "+1 more"
+  for i = 1, (testN % 3 == 0 and math.min(2, #ids) or 1) do       -- every third test shows a group of two
     local id = ids[i]
     local d = SG.Items[id] or {}
     list[#list + 1] = { slot = 0, item = { id = id, name = d.n, data = d }, why = {} }

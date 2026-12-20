@@ -296,7 +296,7 @@ local function buildEditor()
   editor:SetFrameStrata("FULLSCREEN_DIALOG")
   editor:SetClampedToScreen(true)
   editor:EnableMouse(true)
-  S.Scaled(editor)
+  S.Scaled(editor, 0.75, 1.3)     -- like the settings window: always usable
   S.Fill(editor, 18 / 255, 15 / 255, 12 / 255, 0.96)
   S.Border(editor, 1, 1, 1, 0.05)
 

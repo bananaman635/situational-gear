@@ -172,13 +172,90 @@ function SG.RecsKey(recs, sit)
   return table.concat(parts, ",") .. "|" .. ((sit and sit.label) or "")
 end
 
+------------------------------------------------------------------ items you took off yourself
+-- Take off a bonus item while its bonus is on and SG won't alert about it again until you move on: another
+-- zone, another biome (or night turning to day), or a target of a different creature type. Clearing your
+-- target doesn't count. It's still listed in Right now and the raid button's list. Session only.
+local takenOff = {}       -- id -> { where = zone and conditions, ttype = target's creature type or nil }
+local lastWorn            -- slot -> id, as of the last inventory scan
+
+local function whereNow(sit)
+  local keys = {}
+  for k in pairs(sit and sit.conds or {}) do keys[#keys + 1] = tostring(k) end
+  table.sort(keys)
+  return tostring(SG.ctx and (SG.ctx.mapID or SG.ctx.zone) or "") .. "|" .. table.concat(keys, ",")
+end
+
+-- what the bonus was against: the target's creature type, or the enemy group you tagged it as
+local function targetType(sit)
+  local t = sit and sit.types and next(sit.types)
+  if t then return t end
+  local g = sit and sit.fams and next(sit.fams)
+  return g and ("group:" .. g) or nil
+end
+
+-- true while id was taken off here; forgets it once you've moved on
+function SG.TakenOffHere(id, sit)
+  local m = takenOff[id]
+  if not m then return false end
+  local t = targetType(sit)
+  if m.where ~= whereNow(sit) or (m.ttype and t and t ~= m.ttype) then takenOff[id] = nil; return false end
+  return true
+end
+
+function SG.ForgetTakenOff() wipe(takenOff); lastWorn = nil end
+
+-- moving on is noticed when it happens, even when no alert would show (a target of another type, say)
+local function prune()
+  if next(takenOff) == nil then return end
+  local sit = SG:Situation()
+  for id in pairs(takenOff) do SG.TakenOffHere(id, sit) end
+end
+SG:Listen("CONTEXT_CHANGED", prune)          -- (a target change fires it too)
+
+SG:Listen("INVENTORY_CHANGED", function(inv)
+  local now = inv and inv.equipped or {}
+  if lastWorn and not InCombatLockdown() then
+    local worn = {}
+    for _, id in pairs(now) do worn[id] = true end
+    local sit
+    for _, id in pairs(lastWorn) do
+      if not worn[id] then                 -- came off (into your bags, or another slot's item took its place)
+        sit = sit or SG:Situation()
+        if (SG:ActiveBonus(SG.ItemData(id), sit)) > 0 then
+          takenOff[id] = { where = whereNow(sit), ttype = targetType(sit) }
+        end
+      end
+    end
+  end
+  lastWorn = {}
+  for slot, id in pairs(now) do lastWorn[slot] = id end
+end)
+
+-- what the alert offers: SG.recs without what you took off here
+local function alertRecs(recs)
+  local sit = recs.situation
+  local function keep(list)
+    local out = {}
+    for _, r in ipairs(list or {}) do if not SG.TakenOffHere(r.item.id, sit) then out[#out + 1] = r end end
+    return out
+  end
+  local list, choices = keep(recs.list), keep(recs.choices or recs.list)
+  if #list == 0 then      -- the best one for its slot came off: the next best is what to offer
+    for _, c in ipairs(choices) do if not c.item.original then list[1] = c; break end end
+  end
+  return { list = list, choices = choices, situation = sit }
+end
+SG._alertRecs = alertRecs
+
 -- Decide what the popup should show right now. Called after the debounce, and after combat.
 function SG:CheckPrompt()
   SG.swap.waiting = nil
   if InCombatLockdown() then SG:HidePopup(true, true); return end
-  local recs = SG.recs
+  local recs = SG.recs and alertRecs(SG.recs)
   if not recs or #recs.list == 0 then SG.swap.current = nil; SG:HidePopup(); return end
-  local key = SG.RecsKey(recs.list, recs.situation)
+  -- keyed on every choice, so "not now" covers the whole list, and another item turning up asks again
+  local key = SG.RecsKey(recs.choices or recs.list, recs.situation)
   if SG.swap.dismissed[key] then SG:HidePopup(); return end
   SG.swap.current = { recs = recs, key = key }
   if SG.char.autoSwap then
@@ -218,7 +295,7 @@ SG.SchedulePrompt = schedule
 
 function SG:DismissPrompt()
   if SG.swap.current then SG.swap.dismissed[SG.swap.current.key] = true end
-  SG:HidePopup()
+  SG:HidePopup(nil, nil, true)       -- you closed it: it goes, even mid-way through picking from a group
 end
 
 function SG:AcceptPrompt()
@@ -231,9 +308,9 @@ end
 SG:Listen("RECOMMENDATION_CHANGED", function() schedule() end)
 -- a Swap-mode swap that was about to happen when the pull started: say so (it runs again after combat)
 local function pendingAuto()
-  local recs = SG.recs
+  local recs = SG.recs and alertRecs(SG.recs)
   if not (SG.swap.waiting and SG.char.autoSwap and recs and #recs.list > 0) then return nil end
-  if SG.swap.dismissed[SG.RecsKey(recs.list, recs.situation)] then return nil end
+  if SG.swap.dismissed[SG.RecsKey(recs.choices or recs.list, recs.situation)] then return nil end
   return recs
 end
 

@@ -21,6 +21,8 @@ local DEFAULTS = {
   raidBoss = "ask",   -- raid bosses (type hidden by the game): "ask" lights the raid button and shows the banner, "off"
   pullPotions = true, -- raid bosses: the potion bar, and naming the slaying potion to drink when the fight starts
   size = 100,         -- Display > Size: everything SG draws at 100, 115 or 130 %
+  targetTypes = "raids", -- creature-type bonuses: "raids" (raid bosses, through the raid button) or "world" (also
+                         -- elites, rares and world bosses you target in the open world)
 }
 
 function SG:Print(fmt, ...)

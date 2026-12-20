@@ -26,7 +26,7 @@ local DIR = S.MEDIA .. "Raid\\"
 local PIC = { [1] = true, [2] = true, [3] = true, [4] = true, [5] = true, [6] = true, [7] = true, [9] = true }
 local POTION_PIC = { [1] = true, [3] = true, [4] = true }   -- banner variants with a potion: "p" potion only, "b" gear and potion
 local BTN, ROW_H, ROW_ICON, LIST_PAD, LIST_W = 36, 40, 28, 4, 360
-local AW, AH, AGAP, APAD = 360, 64, 4, 12   -- the alert's size (UI.lua): the banner and pull prompt match it
+local AW, AH, AGAP, APAD = 360, 64, 0, 12   -- the alert's size and flush look (UI.lua): the banner and pull prompt match it
 local PULL_TIME = 20
 -- default spot: the button's centre 826 px right of and 342 px above the screen centre (top right)
 local DEFAULT_X, DEFAULT_Y = 826, 342
@@ -283,11 +283,32 @@ local function listRow(i)
     end
   end)
   r:SetScript("OnLeave", function(self) self.hl:Hide(); if GameTooltip then GameTooltip:Hide() end end)
-  r:SetScript("OnClick", function(self)
-    local row = self.entry and self.entry.row
+  -- slot: for a ring or trinket, which of the two to take off (nil: SG's pick)
+  local function pick(slot)
+    local row = r.entry and r.entry.row
     if not row or row.worn or InCombatLockdown() then return end
+    local c = row.choice
+    if slot and c and slot ~= c.slot then
+      local old = SG.Safe(GetInventoryItemID("player", slot))
+      c = { slot = slot, item = c.item, replaces = old, replacesLink = old and SG.Safe(GetInventoryItemLink("player", slot)),
+            gain = c.gain, why = c.why }
+      row = { type = row.type, label = row.label, item = row.item, bonus = row.bonus, slot = slot, choice = c, recs = { c } }
+    end
     if state.test then SG:RaidPickResult(row, row.recs, {}, true) else SG:RaidPick(row) end
-  end)
+  end
+  r:SetScript("OnClick", function() pick() end)
+  -- rings and trinkets: your two worn ones on the right, click the one to take off (UI.lua's buttons)
+  r.slots = { SG.SlotPair.button(r, 22), SG.SlotPair.button(r, 22) }
+  r.slots[2]:SetPoint("RIGHT", -12, 6)
+  r.slots[1]:SetPoint("RIGHT", r.slots[2], "LEFT", -8, 0)
+  r.onSlot = function(slot) pick(slot) end
+  r.repaint = function()
+    local e = r.entry
+    local c = e and e.row and e.row.choice
+    local slots, g
+    if c then slots, g = SG.SlotPair.slots(c) end
+    if slots then SG.SlotPair.paint(r, c, slots, g, nil) end
+  end
   list.rows[i] = r
   return r
 end
@@ -301,8 +322,11 @@ end
 
 local function fillList(o)
   local entries = {}
-  for _, t in ipairs(o.types) do        -- per creature type: your gear, then your potion
-    if o.gear[t] then entries[#entries + 1] = { t = t, row = o.gear[t] } end
+  for _, t in ipairs(o.types) do        -- per creature type: each item (worn ones first), then your potion
+    local g = o.gear[t]
+    if g then
+      for _, sub in ipairs(g.items or { g }) do entries[#entries + 1] = { t = t, row = sub } end
+    end
     if o.potion[t] then entries[#entries + 1] = { t = t, pot = o.potion[t] } end
   end
   local it = item()
@@ -315,11 +339,22 @@ local function fillList(o)
       r.icon:SetTexture(it.icon(row.item.id))
       r.name:SetText(it.name(row.item))
       r.name:SetTextColor(S.QualityColor(it.quality(row.item)))
-      local more = row.recs and #row.recs > 1 and string.format(" · +%d more", #row.recs - 1) or ""
+      local more = not row.choice and row.recs and #row.recs > 1 and string.format(" · +%d more", #row.recs - 1) or ""
       r.sub:SetText(row.label .. " · " .. (row.bonus or "bonus") .. more)
-      local c = row.worn and C.green or C.dim
-      r.right:SetText(row.worn and "Equipped" or slotLabel(row.slot))
-      r.right:SetTextColor(c[1], c[2], c[3])
+      local slots, g
+      if row.choice then slots, g = SG.SlotPair.slots(row.choice) end
+      r.choice, r.done = row.choice, row.worn
+      if slots then
+        r.right:SetText(""); r.right:Hide()
+        SG.SlotPair.paint(r, row.choice, slots, g, nil)
+      else
+        for _, b in ipairs(r.slots) do b:Hide() end
+        local c = row.worn and C.green or C.dim
+        r.right:SetText(row.worn and ("Equipped · " .. slotLabel(row.slot)) or slotLabel(row.slot))
+        r.right:SetTextColor(c[1], c[2], c[3]); r.right:Show()
+      end
+      r.name:SetPoint("RIGHT", slots and r.slots[1] or r.right, "LEFT", -8, 0)
+      r.sub:SetPoint("RIGHT", slots and r.slots[1] or r.right, "LEFT", -8, 0)
     else
       local p = e.pot
       r.icon:SetTexture(it.icon(p.id))
@@ -327,7 +362,10 @@ local function fillList(o)
       r.name:SetTextColor(S.QualityColor(1))
       r.sub:SetText(typeLabel(p.t) .. " · " .. p.bonus .. " · potion")
       r.right:SetText("x" .. SG.ItemCount(p.id))
-      r.right:SetTextColor(C.dim[1], C.dim[2], C.dim[3])
+      r.right:SetTextColor(C.dim[1], C.dim[2], C.dim[3]); r.right:Show()
+      r.choice, r.done = nil, nil
+      for _, b in ipairs(r.slots) do b:Hide() end
+      r.name:SetPoint("RIGHT", r.right, "LEFT", -8, 0); r.sub:SetPoint("RIGHT", r.right, "LEFT", -8, 0)
     end
     r:Show()
   end
@@ -437,7 +475,12 @@ function SG:RaidPickTest() return state.test ~= nil end
 
 -- after a pick: a note in the alert's spot says what went on and what came off
 function SG:RaidPickResult(row, okRecs, failedRecs, test)
-  if list and not InCombatLockdown() then list:Hide() end
+  -- the list stays open (picked items move to the top as Equipped); a pick from the banner closes it
+  -- (a test equips nothing, so its list closes)
+  local fromList = list and list:IsShown() and not test
+  if list and not InCombatLockdown() then
+    if fromList then fillList(SG.RaidOwned()) else list:Hide() end
+  end
   if GameTooltip then GameTooltip:Hide() end
   SG:HideRaidPick()
   local note
@@ -456,7 +499,7 @@ function SG:RaidPickResult(row, okRecs, failedRecs, test)
   if test then SG.db.notes = "all" end          -- a test always shows, whatever the setting
   SG:ShowNote(note)
   SG.db.notes = mode
-  if test then SG:EndRaidTest(true) end
+  if test and not fromList then SG:EndRaidTest(true) end
 end
 
 ------------------------------------------------------------------ /sg test raid
@@ -501,7 +544,6 @@ local function buildPrompt()
   prompt.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
   local iconFrame = CreateFrame("Frame", nil, prompt)
   iconFrame:SetAllPoints(prompt.icon)
-  S.Border(iconFrame, C.green[1], C.green[2], C.green[3], 1, "OVERLAY")
   prompt.count = S.Text(iconFrame, 13, C.text, true, "OVERLAY")
   prompt.count:SetPoint("BOTTOMRIGHT", -4, 4)
   prompt.count:SetJustifyH("RIGHT")
@@ -528,6 +570,7 @@ local function buildPrompt()
   prompt.tail = S.Text(panel, 13, C.sub, true)
   prompt.tail:SetPoint("TOPLEFT", prompt.sub, "BOTTOMLEFT", 0, -2)
   prompt.tail:SetPoint("RIGHT", -APAD, 0)
+  SG.FlushChrome(prompt, prompt.icon)              -- the same flush look as the alert
   prompt:SetScript("OnEnter", function(self) self.later:SetAlpha(1) end)
   prompt:SetScript("OnLeave", function(self) if not self.later:IsMouseOver() then self.later:SetAlpha(0) end end)
   prompt:SetScript("OnClick", function() SG:HidePullPrompt() end)
@@ -625,6 +668,13 @@ end
 
 ------------------------------------------------------------------ events
 SG:Listen("LOADED", function() if not btn then buildButton() end end)
+-- gear changed while the list is open (a pick going on): show it as it is now
+SG:Listen("INVENTORY_CHANGED", function()
+  if list and list:IsShown() and not state.test and not InCombatLockdown() then
+    local o = SG.RaidOwned()
+    if o.types[1] then fillList(o) else list:Hide() end
+  end
+end)
 -- the pixel size is only final once the UI scale is set: place the default again then (a saved spot wins)
 SG:On("PLAYER_ENTERING_WORLD", function()
   if btn and not (SG.db.pos and SG.db.pos.raidButton) and not SG:Unlocked() and not InCombatLockdown() then S.ResetPos(btn) end
