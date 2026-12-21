@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.4
 - **`/sg boss <type>`: set a raid boss's type yourself.** The game hides a boss's type from addons (tested: not even the end-of-fight boss list gives it away), but its tooltip shows it to you. Target the boss before the pull and type `/sg boss demon` (any type, or `other`): it's saved the moment you pull, and that pull already names the potion. During or after a fight it's for the boss you pulled last; add part of a name to set an older one (`/sg boss elemental gloom`). SG remembers it, and a Beast, Demon or Elemental gets its slaying potion at every pull. Your answer wins over SG's own list. Nothing pops up asking. `/sg bosses` now also lists the types you set.
 - **Fewer chat commands:** `/sg` keeps only what you'd use: `/sg` (settings), `/sg popup`, `/sg test` (`raid`, `pull`), `/sg tag` / `/sg untag`, `/sg bosses` and `/sg help`. Removed: `/sg sets`, `ctx`, `debug`, `groups`, `items`, `best`, `ignore`, `unignore`, `slot`, `auto`, `move`, `about`, `popup reset` and `test note`. Each has a place in the settings window (Gear sets, Right now, Ignored items, which trinket and ring come off, Ask / Swap / Off, Move frames and Reset, Test note), and `/sg tag` still lists the enemy groups when you name one it doesn't know. An old command now just shows the short help.
 
