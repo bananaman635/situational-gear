@@ -313,7 +313,7 @@ INV.items[22268] = { name = "Draconic Infused Emblem", loc = "INVTYPE_TRINKET", 
 INV.items[910006] = { name = "Test Heal Staff", loc = "INVTYPE_2HWEAPON", tip = { "Two-Hand", "(30.0 damage per second)", "+15 Intellect", "Equip: Increases healing done by spells and effects by up to 60." } }
 INV.items[10455] = { name = "Chained Essence of Eranikus", loc = "INVTYPE_TRINKET", tip = { "Unique", "Use: Creates a cloud of poison. Deals 2 times as much damage to Trolls." } }
 INV.items[12930] = { name = "Briarwood Reed", loc = "INVTYPE_TRINKET", tip = { "Unique", "Equip: Increases damage and healing done by magical spells and effects by up to 15 in Swamp areas." } }
-function SETUP(class, eq, bag) W.class = class; INV.equipped = eq; INV.bags[0] = bag; wipe(SG_NS._scoreCache); if SG_NS.ForgetTakenOff then SG_NS.ForgetTakenOff() end; SG_NS.ScanInventory() end
+function SETUP(class, eq, bag) W.class = class; INV.equipped = eq; INV.bags[0] = bag; wipe(SG_NS._scoreCache); if SG_NS.ForgetTakenOff then SG_NS.ForgetTakenOff() end; if SG_NS.ForgetOffers then SG_NS.ForgetOffers() end; SG_NS.ScanInventory() end
 function BEST() local recs = SG_NS:Recommend(); local t = {}; for _, r in ipairs(recs) do t[#t+1] = r.slot .. "=" .. r.item.id end; return table.concat(t, ","), "" end
 """)
 def best(): return tuple(L.eval("{BEST()}").values())
@@ -486,8 +486,10 @@ run('CLICK(SituationalGearPopup.later)')
 check("Not now hides it", not pop())
 run('FIRE("PLAYER_TARGET_CHANGED"); RUN_TIMERS(); RUN_TIMERS()')
 check("...and it doesn't come back for the same situation", not pop())
-run('wipe(SG_NS.swap.dismissed); SG_NS.CheckPrompt(SG_NS)')
-check("popup back after clearing dismissals", pop())
+G.SlashCmdList.SITUATIONALGEAR("popup")
+check("/sg popup shows it again on request", pop())
+run('wipe(SG_NS.swap.dismissed); SG_NS.ForgetOffers(); SG_NS.CheckPrompt(SG_NS)')
+check("popup back after clearing dismissals (as on a fresh login)", pop())
 run('CLICK(SituationalGearPopup.swap); EQUIP_EVENTS()')
 check("swap back restores the original and forgets it", L.eval("INV.equipped[16]") == 910002 and L.eval("SG_NS.char.swappedOut[16]") is None)
 run('W.class = "MAGE"; SETUP("MAGE", { [16] = 910003, [13] = 910004, [14] = 910005 }, { 22268 })')
@@ -499,8 +501,17 @@ n0 = len(L.eval("EQUIPS"))
 run('SG_NS:ApplyRecommendation(SG_NS.recs.list)')
 check("no equipping in combat", len(L.eval("EQUIPS")) == n0)
 run('W.combat = false; FIRE("PLAYER_REGEN_ENABLED"); RUN_TIMERS()')
-check("after combat the popup comes back if it still applies", pop())
-run('CLICK(SituationalGearPopup.later)')
+check("after combat an alert you'd already seen stays away (only a bonus turning on brings one)", not pop())
+# a bonus that turns on mid-fight: shown once, after the fight
+run('SG_NS:HidePopup(true, true); wipe(SG_NS.swap.dismissed); SETUP("MAGE", { [16] = 910003, [13] = 910004, [14] = 910005 }, {})'); run('RUN_TIMERS(); RUN_TIMERS()')
+check("(no Emblem in the bags: nothing)", not pop())
+run('W.combat = true; FIRE("PLAYER_REGEN_DISABLED"); INV.bags[0] = { 22268 }; EQUIP_EVENTS(); RUN_TIMERS()')
+check("Emblem looted mid-fight: nothing during the fight", not pop())
+run('W.combat = false; FIRE("PLAYER_REGEN_ENABLED"); RUN_TIMERS(); RUN_TIMERS()')
+check("...the alert comes once the fight ends", pop())
+run('W.combat = true; FIRE("PLAYER_REGEN_DISABLED"); RUN_TIMERS(); W.combat = false; FIRE("PLAYER_REGEN_ENABLED"); RUN_TIMERS(); RUN_TIMERS()')
+check("...and after the next fight it doesn't come back", not pop())
+run('SG_NS:CheckPrompt()')
 run("""function NOTE_TICK(sec) local d = SituationalGearNoteTimer; if d and d.shown and d.scripts.OnUpdate then d.scripts.OnUpdate(d, sec) end; FLUSH_MOTION() end
 function NOTE() local f = SituationalGearPopup; return f and f.note and f:IsShown() and f.note.kind or nil end
 function LINES() local f = SituationalGearPopup; return (f.name:GetText() or "") .. " | " .. (f.sub:GetText() or "") .. " | " .. (f.subTail:GetText() or "") .. " | " .. (f.swap.text:GetText() or "") end""")
@@ -722,9 +733,12 @@ run('W.inst = false; W.itype = "none"; W.map = 1; W.zone = "Dustwallow Marsh"; W
 P = "SituationalGearPopup"
 check("alert: Briarwood Reed, 'Marsh & Swamp bonus active', Equip", pop() and L.eval(P + ".name.text") == "Briarwood Reed" and "Marsh & Swamp" in (L.eval("SituationalGearPopup.sub.text .. ' ' .. SituationalGearPopup.subTail.text") or "") and "bonus active" in (L.eval("SituationalGearPopup.sub.text .. ' ' .. SituationalGearPopup.subTail.text") or "") and L.eval(P + ".swap.text.text") == "Equip", (L.eval(P + ".name.text"), L.eval("SituationalGearPopup.sub.text .. ' ' .. SituationalGearPopup.subTail.text")))
 lbl = L.eval("SituationalGearLabel.text.text") or ""
-check("biome label: the specific biome written out, the other as a glyph (stays short)", bool(L.eval("SituationalGearLabel:IsShown()")) and lbl == "Marsh & Swamp" and L.eval("SituationalGearLabel.extra[1]:IsShown()") is True and L.eval("SituationalGearLabel.extra[2]:IsShown()") is False, lbl)
+def lrest(): return L.eval("SituationalGearLabel.rest.text") or ""
+check("biome label: the specific biome first, the other written after it", bool(L.eval("SituationalGearLabel:IsShown()")) and lbl == "Marsh & Swamp"
+      and lrest().count("\u00b7") == 1 and "Forest & Grassland" in lrest() and "SWAMP" not in lrest(), (lbl, lrest()))
+check("...on SG's dark strip", L.eval("SituationalGearLabel.bg ~= nil") is True and L.eval("SituationalGearLabel.border ~= nil") is True)
 run('SG_NS:OpenOptions("now")')
-check("Right now page: biome block and the boosted item", L.eval("SG_NS._optionsUI.biome.name.text") == "Marsh & Swamp" and L.eval("SG_NS._optionsUI.biomeRows[1].name.text") == "Briarwood Reed" and bool(L.eval("SG_NS._optionsUI.biomeRows[1]:IsShown()")), (L.eval("SG_NS._optionsUI.biome.name.text"), L.eval("SG_NS._optionsUI.biomeRows[1].name.text")))
+check("Right now page: biome block and the boosted item", (L.eval("SG_NS._optionsUI.biome.name.text") or "").startswith("Marsh & Swamp") and "Forest & Grassland" in (L.eval("SG_NS._optionsUI.biome.name.text") or "") and L.eval("SG_NS._optionsUI.biomeRows[1].name.text") == "Briarwood Reed" and bool(L.eval("SG_NS._optionsUI.biomeRows[1]:IsShown()")), (L.eval("SG_NS._optionsUI.biome.name.text"), L.eval("SG_NS._optionsUI.biomeRows[1].name.text")))
 check("Right now page: no target -> says which targets count", "Elites, rares and world bosses" in (L.eval("SG_NS._optionsUI.targetEmpty.text") or ""), L.eval("SG_NS._optionsUI.targetEmpty.text"))
 run('SG_NS.db.targetTypes = "raids"; SG_NS:RefreshOptions()')
 check("Right now page on Raids only: says where to turn on the open world", "Alerts > Creature types" in (L.eval("SG_NS._optionsUI.targetEmpty.text") or ""), L.eval("SG_NS._optionsUI.targetEmpty.text"))
@@ -763,7 +777,8 @@ check("/sg move unlocks", L.eval("SG_NS:Unlocked()") is True)
 G.SlashCmdList.SITUATIONALGEAR("move")
 check("/sg move again locks", L.eval("SG_NS:Unlocked()") is False)
 run('W.zone = "Orgrimmar"; W.sub = "Valley of Strength"; FIRE("ZONE_CHANGED_NEW_AREA"); RUN_TIMERS(); RUN_TIMERS()')
-check("Orgrimmar: just 'Strongholds & Cities', wasteland and desert as two glyphs", L.eval("SituationalGearLabel.text.text") == "Strongholds & Cities" and L.eval("SituationalGearLabel.extra[2]:IsShown()") is True, L.eval("SituationalGearLabel.text.text"))
+check("Orgrimmar: 'Strongholds & Cities' first, then Wasteland and Desert written out", L.eval("SituationalGearLabel.text.text") == "Strongholds & Cities"
+      and lrest().count("\u00b7") == 2 and lrest().index("Wasteland") < lrest().index("Desert"), (L.eval("SituationalGearLabel.text.text"), lrest()))
 
 # 13h. test alerts, SG's own move mode (no EllesmereUI), then EllesmereUI's Unlock Mode
 run('SG_NS:HidePopup(true)')
@@ -862,6 +877,17 @@ run(swamp); run('RUN_TIMERS(); RUN_TIMERS()')
 # picking one, then closing it: it closes (the x isn't overridden by the group staying open)
 run('SG_NS:HidePopup(true); wipe(SG_NS.swap.dismissed)')
 run('SETUP("MAGE", { [16] = 910003, [13] = 910004, [14] = 910005 }, { 12930, 900030 })'); run(swamp); run('RUN_TIMERS()'); run('RUN_TIMERS()')
+SW = "SituationalGearPopup.swap"
+def lit(): return (L.eval(f"{SW}.hl:IsShown()"), L.eval(f"{SW}.bg:IsShown()"), L.eval(f"{SW}.edge:IsShown()"))
+check("Choose at rest: a faint column with a hairline edge, no bronze", lit() == (False, True, True), lit())
+run(f'{SW}.scripts.OnEnter({SW})')
+check("...pointed at: it fills with bronze", lit() == (True, False, True), lit())
+run(f'{SW}.scripts.OnLeave({SW})')
+check("...and back when the mouse leaves", lit() == (False, True, True), lit())
+run('CLICK(SituationalGearPopup.swap)')
+check("...stays lit while its list is open", lit()[0] is True, lit())
+run('CLICK(SituationalGearPopup.swap)')
+check("...and goes back when the list closes", lit() == (False, True, True), lit())
 run('CLICK(SituationalGearPopup.swap)')
 rows = [L.eval("SituationalGearPopup.list.rows[%d].name.text" % i) for i in (1, 2)]
 i_br = 1 if rows[0] == "Briarwood Reed" else 2
@@ -881,6 +907,30 @@ run('SETUP("MAGE", { [16] = 910003, [13] = 910004, [14] = 910005 }, { 12930 })')
 check("one swamp trinket: a single alert with Equip", pop() and not L.eval("SituationalGearPopup.group") and L.eval("SituationalGearPopup.swap.text.text") == "Equip"
       and L.eval("SituationalGearPopup.name.text") == "Briarwood Reed", (L.eval("SituationalGearPopup.name.text"), L.eval("SituationalGearPopup.swap.text.text")))
 run('SG_NS:HidePopup(true); wipe(SG_NS.swap.dismissed)')
+
+# only a bonus turning on brings the alert: closing it lasts until you leave and come back; flights don't count
+orgri = 'W.zone = "Orgrimmar"; W.sub = "Valley of Strength"; FIRE("ZONE_CHANGED_NEW_AREA"); RUN_TIMERS(); RUN_TIMERS()'
+run('TAXI = false; function UnitOnTaxi() return TAXI end')
+run('SETUP("MAGE", { [16] = 910003, [13] = 910004, [14] = 910005 }, { 12930 })'); run(notarget); run(swamp); run('RUN_TIMERS(); RUN_TIMERS(); SG_NS:CheckPrompt()')
+check("(swamp: the Briarwood alert)", pop())
+run('CLICK(SituationalGearPopup.later)')
+run('SG_NS.ScanInventory(); EQUIP_EVENTS(); RUN_TIMERS(); RUN_TIMERS()')
+check("closed: bag changes don't bring it back", not pop())
+run(orgri); run(swamp); run('RUN_TIMERS(); RUN_TIMERS()')
+check("walk out of the swamp and back in: the bonus turns on again, so does the alert", pop())
+run('CLICK(SituationalGearPopup.later)')
+run('TAXI = true'); run(orgri); run(swamp); run('RUN_TIMERS(); RUN_TIMERS()')
+check("on a flight path: nothing, whatever you fly over", not pop())
+run('TAXI = false; FIRE("PLAYER_CONTROL_GAINED"); RUN_TIMERS(); RUN_TIMERS()')
+check("...landing in the swamp you took off from: nothing", not pop())
+run('TAXI = true'); run(orgri)
+run('TAXI = false; FIRE("PLAYER_CONTROL_GAINED"); RUN_TIMERS(); RUN_TIMERS()')
+check("...landing in Orgrimmar: nothing (no bonus there)", not pop())
+run('TAXI = true'); run(swamp); run('RUN_TIMERS(); RUN_TIMERS()')
+check("...flying back into the swamp: still nothing in the air", not pop())
+run('TAXI = false; FIRE("PLAYER_CONTROL_GAINED"); RUN_TIMERS(); RUN_TIMERS()')
+check("...landing there: the alert", pop())
+run('UnitOnTaxi = nil; SG_NS:HidePopup(true); wipe(SG_NS.swap.dismissed)')
 
 # took it off yourself: quiet about it until you move on
 run('SETUP("MAGE", { [16] = 910003, [13] = 910004, [14] = 910005 }, { 12930 })'); run(notarget); run(swamp); run('RUN_TIMERS(); RUN_TIMERS(); SG_NS:CheckPrompt()')
@@ -997,6 +1047,14 @@ check("EllesmereUI: positions it saves land in SG's settings", list(L.eval("SG_N
 check("EllesmereUI: loadPos reports them back", L.eval("EUI.elements.SG_alert.loadPos('SG_alert').x") == 300)
 run('EllesmereUI.ToggleUnlockMode()')
 check("EllesmereUI: closing its Unlock Mode removes the sample", not pop() and not L.eval("SituationalGearPopup:IsShown()"))
+# Reset: leaves a frame anchored in EllesmereUI where EllesmereUI puts it
+run('EllesmereUI.IsUnlockAnchored = function(k) return k == "SG_label" end')
+run('SG_NS.db.pos.label = { "CENTER", "CENTER", -1104, -492 }; SG_NS.db.pos.alert = { "CENTER", "CENTER", 412, 1 }; OUT = {}')
+run('CLICK(SG_NS._optionsUI.resetPos)')
+check("Reset: the alert goes back to its default spot", L.eval("SG_NS.db.pos.alert") is None)
+check("...the label, anchored in EllesmereUI, keeps its place, and SG says why",
+      L.eval("SG_NS.db.pos.label and SG_NS.db.pos.label[3]") == -1104 and "anchored in EllesmereUI" in (L.eval("OUT[#OUT]") or ""), L.eval("OUT[#OUT]"))
+run('EllesmereUI.IsUnlockAnchored = nil')
 
 run('SG_NS:TestAlert(); FLUSH_MOTION(); SituationalGearPopup.later:SetAlpha(0); SituationalGearPopup.swap.scripts.OnEnter(SituationalGearPopup.swap)')
 check("the alert's x shows when the mouse is on Equip too", L.eval("SituationalGearPopup.later.alpha") == 1)
@@ -1131,6 +1189,118 @@ run('TTPOST[1](GameTooltip, { id = 12930 })')
 check("tooltip: not added twice to the same tooltip", len(L.eval("GameTooltip.lines")) == n)
 run('GameTooltip.lines = {}; GameTooltip.sgDone = nil; SG_NS.db.tooltipLine = false; TTPOST[1](GameTooltip, { id = 12930 }); SG_NS.db.tooltipLine = true')
 check("tooltip: switched off -> nothing added", len(L.eval("GameTooltip.lines")) == 0)
+run(r"""
+SHOP = widget(); SHOP.lines = {}; SHOP.hooks = {}
+function SHOP:AddLine(t) self.lines[#self.lines + 1] = t end
+function SHOP:GetName() return "ShoppingTooltip1" end
+function SHOP:HookScript(k, f) self.hooks[k] = f end
+TTPOST[1](SHOP, { id = 12930 })
+""")
+check("comparison tooltip (Equipped): SG's lines added", any("Marsh & Swamp" in str(l) for l in L.eval("SHOP.lines").values()))
+run('SHOP.lines = {}; SHOP.hooks.OnTooltipCleared(SHOP); TTPOST[1](SHOP, { id = 12930 })')
+check("...and again the next time it shows the same item", any("Marsh & Swamp" in str(l) for l in L.eval("SHOP.lines").values()), L.eval("SHOP.lines"))
+
+# 13d2. the bonus written into the game's own green line
+run(r"""
+SAVED_BIOMES, SAVED_RECS = SG_NS.ctx.biomes, SG_NS.recs
+function BONUS(state, id, text)
+  SG_NS.ctx.biomes = state.biomes or {}
+  SG_NS.recs = { situation = { conds = state.biomes or {}, types = state.types or {}, fams = state.fams or {} } }
+  return SG_NS.BonusLineText(id, text)
+end
+""")
+G_ = "|cff808080"; W_ = "|cffffffff"
+JEWEL = "Equip: Increases damage and healing done by magical spells and effects by up to 8. This effect is tripled in Forest and Grassland areas."
+def bonus(state, id_, text): return L.eval("BONUS")(L.eval(state), id_, text)
+check("green line, elsewhere: the usual 8, the forest 24 grey, (Inactive) grey",
+      bonus("{}", 270225, JEWEL) == "Equip: Increases damage and healing done by magical spells and effects by up to 8. " + G_ + "24 in Forest and Grassland areas.|r " + G_ + "(Inactive)|r",
+      bonus("{}", 270225, JEWEL))
+check("green line, in a forest: the 24 white, the usual 8 grey, (Active) white",
+      bonus("{ biomes = { FOREST = true } }", 270225, JEWEL) == "Equip: Increases damage and healing done by magical spells and effects by up to " + W_ + "24|r in Forest and Grassland areas. " + G_ + "8 elsewhere.|r " + W_ + "(Active)|r",
+      bonus("{ biomes = { FOREST = true } }", 270225, JEWEL))
+UTHER = "Equip: 2% chance when struck in melee to gain a holy shield, absorbing 216 damage for 10 sec. This chance is doubled in Wasteland and Haunted areas."
+check("a doubled chance: only the chance doubles (2% -> 4%), not the shield or its 10 sec",
+      bonus("{ biomes = { HAUNTED = true } }", 11302, UTHER) == "Equip: " + W_ + "4%|r chance when struck in melee to gain a holy shield, absorbing 216 damage for 10 sec in Wasteland and Haunted areas. " + G_ + "2% elsewhere.|r " + W_ + "(Active)|r",
+      bonus("{ biomes = { HAUNTED = true } }", 11302, UTHER))
+HAMMER = "Chance on hit: Smites a target for 105 Holy damage. Deals 2 times as much damage to Undead."
+check("damage against a creature type: 210 to Undead while it isn't your target",
+      bonus("{}", 276419, HAMMER) == "Chance on hit: Smites a target for 105 Holy damage. " + G_ + "210 to Undead.|r " + G_ + "(Inactive)|r", bonus("{}", 276419, HAMMER))
+check("...and 210 against Undead when it is",
+      bonus("{ types = { [6] = 1 } }", 276419, HAMMER) == "Chance on hit: Smites a target for " + W_ + "210|r Holy damage against Undead. " + G_ + "105 against others.|r " + W_ + "(Active)|r",
+      bonus("{ types = { [6] = 1 } }", 276419, HAMMER))
+SEAL = "Equip: Increases all Resistances by 4. Gain an additional 8 to all Resistances in Forest and Grassland areas."
+check("an additional amount is added up: 4 + 8 = 12",
+      bonus("{}", 271906, SEAL) == "Equip: Increases all Resistances by 4. " + G_ + "12 in Forest and Grassland areas.|r " + G_ + "(Inactive)|r", bonus("{}", 271906, SEAL))
+ROSE = "Equip: Increases mount speed by 7% in Desert areas."
+check("a bonus that only works there: all grey while it's off",
+      bonus("{}", 274648, ROSE) == "Equip: " + G_ + "Increases mount speed by 7% in Desert areas.|r " + G_ + "(Inactive)|r", bonus("{}", 274648, ROSE))
+check("...its number white while it's on",
+      bonus("{ biomes = { DESERT = true } }", 274648, ROSE) == "Equip: Increases mount speed by " + W_ + "7%|r in Desert areas. " + W_ + "(Active)|r",
+      bonus("{ biomes = { DESERT = true } }", 274648, ROSE))
+ORB = "Use: Restores 340 Mana. This effect is doubled in Wasteland and Haunted areas. (5 Min Cooldown)"
+check("the cooldown stays at the end",
+      bonus("{}", 20512, ORB) == "Use: Restores 340 Mana. " + G_ + "680 in Wasteland and Haunted areas.|r " + G_ + "(Inactive)|r (5 Min Cooldown)", bonus("{}", 20512, ORB))
+EMBLEM = "Equip: Chance on harmful spellcast to increase your spell damage and healing by up to 35 for 10 sec. This spell damage increase is doubled against Dragonkin."
+check("only one stat doubles (Draconic Infused Emblem): 70 spell damage against Dragonkin, healing stays 35",
+      bonus("{}", 22268, EMBLEM) == "Equip: Chance on harmful spellcast to increase your spell damage and healing by up to 35 for 10 sec. " + G_ + "70 spell damage against Dragonkin.|r " + G_ + "(Inactive)|r",
+      bonus("{}", 22268, EMBLEM))
+check("...and the 70 white while you target Dragonkin",
+      bonus("{ types = { [2] = 1 } }", 22268, EMBLEM) == "Equip: Chance on harmful spellcast to increase your spell damage and healing by up to 35 for 10 sec. " + W_ + "70|r spell damage against Dragonkin. " + W_ + "(Active)|r",
+      bonus("{ types = { [2] = 1 } }", 22268, EMBLEM))
+CRUSADER = "Chance on hit: Increases Attack Power by 100, and Attack Power against Undead by an additional 100 for 12 sec."
+check("an additional amount in the same sentence is added up: 200 Attack Power against Undead",
+      bonus("{}", 13246, CRUSADER) == CRUSADER + " " + G_ + "200 Attack Power against Undead.|r " + G_ + "(Inactive)|r", bonus("{}", 13246, CRUSADER))
+HALVED = "Use: Marks a target for delivery. After landing 6 to 8 spells or attacks, deal 467 Fire damage. Number of spells or attacks is halved in Snowy areas."
+check("halved: 6 to 8 spells or attacks becomes 3 to 4 in Snowy areas",
+      bonus("{}", 274760, HALVED) == "Use: Marks a target for delivery. After landing 6 to 8 spells or attacks, deal 467 Fire damage. " + G_ + "3 to 4 spells or attacks in Snowy areas.|r " + G_ + "(Inactive)|r",
+      bonus("{}", 274760, HALVED))
+OFTEN = "Equip: Sometimes heals bearer of 198 damage when damaging an enemy in melee. This effect occurs twice as often in Strongholds and Cities."
+check("a wording with no number to work out: the game's text, the Strongholds sentence grey",
+      bonus("{}", 19287, OFTEN) == "Equip: Sometimes heals bearer of 198 damage when damaging an enemy in melee. " + G_ + "This effect occurs twice as often in Strongholds and Cities.|r " + G_ + "(Inactive)|r",
+      bonus("{}", 19287, OFTEN))
+check("lines that aren't about the bonus are left alone",
+      bonus("{}", 270225, "Equip: +7 Critical Strike.") is None and bonus("{}", 270225, "Unique-Equipped") is None and bonus("{}", 999999999, JEWEL) is None)
+check("a line SG already rewrote isn't rewritten again", bonus("{}", 270225, bonus("{}", 270225, JEWEL)) is None)
+run(r"""
+TT2 = widget(); TT2.lines = {}; TT2.n = 0
+function TT2:GetName() return "ShoppingTooltip2" end
+function TT2:NumLines() return self.n end
+function TT2:AddLine(t) self.lines[#self.lines + 1] = t end
+function TT2:Show() self.shown = (self.shown or 0) + 1 end
+local function fs(t) return { t = t, GetText = function(s) return s.t end, SetText = function(s, v) s.t = v end } end
+for i, t in ipairs({ "Jewel of the Guard Captain", "Item Level 51", "Trinket", JEWEL_TEXT }) do _G["ShoppingTooltip2TextLeft" .. i] = fs(t); TT2.n = i end
+ShoppingTooltip2TextRight1 = fs(""); ShoppingTooltip2TextRight1.Show = function() end
+""".replace("JEWEL_TEXT", '"' + JEWEL + '"'))
+run('SG_NS.ctx.biomes = {}; SG_NS.recs = { situation = {} }; TTPOST[1](TT2, { id = 270225 })')
+check("in a real tooltip: the game's green line is rewritten, and SG adds no block underneath",
+      "24 in Forest and Grassland areas." in L.eval("ShoppingTooltip2TextLeft4.t") and len(L.eval("TT2.lines")) == 0 and L.eval("TT2.shown") == 1,
+      [L.eval("ShoppingTooltip2TextLeft4.t"), list(L.eval("TT2.lines").values())])
+run('SG_NS.db.tooltipLine = false; ShoppingTooltip2TextLeft4.t = "' + JEWEL + '"; TT2.sgDone = nil; TTPOST[1](TT2, { id = 270225 }); SG_NS.db.tooltipLine = true')
+check("...switched off: the game's line stays as the game wrote it", L.eval("ShoppingTooltip2TextLeft4.t") == JEWEL)
+# the label on the right of the item's name
+check("label: one biome, its name", "Forest & Grassland" in (L.eval("ShoppingTooltip2TextRight1 and ShoppingTooltip2TextRight1.t") or ""), L.eval("ShoppingTooltip2TextRight1 and ShoppingTooltip2TextRight1.t"))
+t2 = L.eval("(SG_NS.TooltipTagText(11302))")
+check("label: two biomes, both names", "Wasteland" in t2 and "Haunted" in t2 and "|T" in t2, t2)
+check("label: night and creature types get one too", "Night" in L.eval("(SG_NS.TooltipTagText(278203))") and "Undead" in L.eval("(SG_NS.TooltipTagText(276419))"))
+run('SG_NS.Items[990001] = { n = "Test", slot = "TRINKET", conds = { "FOREST", "SNOWY", "MOUNTAIN" } }')
+t3 = L.eval("(SG_NS.TooltipTagText(990001))")
+check("label: three biomes, icons only", t3.count("|T") == 3 and "Snowy" not in t3, t3)
+check("...names while Shift is held", "Snowy" in L.eval("(SG_NS.TooltipTagText(990001, true))"))
+run(r"""
+ShoppingTooltip2TextRight1.t = ""; TT2.sgDone = nil; TT2.sgTagText = nil
+function TT2:IsShown() return true end
+SGTT_SAVED = rawget(_G, "ShoppingTooltip2"); ShoppingTooltip2 = TT2
+TTPOST[1](TT2, { id = 990001 })
+""")
+check("in a tooltip: three biomes show as icons", "Snowy" not in L.eval("ShoppingTooltip2TextRight1.t"))
+run('IsShiftKeyDown = function() return true end; FIRE("MODIFIER_STATE_CHANGED", "LSHIFT", 1)')
+check("...pressing Shift swaps in the names", "Snowy" in L.eval("ShoppingTooltip2TextRight1.t"), L.eval("ShoppingTooltip2TextRight1.t"))
+run('IsShiftKeyDown = nil; FIRE("MODIFIER_STATE_CHANGED", "LSHIFT", 0)')
+check("...letting go shows the icons again", "Snowy" not in L.eval("ShoppingTooltip2TextRight1.t"))
+run('ShoppingTooltip2TextRight1.t = "Shield"; TT2.sgDone = nil; TT2.sgTagText = nil; TTPOST[1](TT2, { id = 270225 })')
+check("label: never replaces something the game put there", L.eval("ShoppingTooltip2TextRight1.t") == "Shield")
+run('SG_NS.Items[990001] = nil; ShoppingTooltip2 = SGTT_SAVED')
+run('SG_NS.ctx.biomes, SG_NS.recs = SAVED_BIOMES, SAVED_RECS')
 
 # 13e. gear sets: bonus gear only, from worn / bags / bank; the bank panel beside the bank window
 run(r"""
@@ -1475,6 +1645,8 @@ check("Display switch off hides the tab", L.eval("SituationalGearCharTab:IsShown
 run("SG_NS.db.charTab = true; SG_NS.SetupCharTab(); atrocityEssentials = nil")
 check("...and on brings it back", L.eval("SituationalGearCharTab:IsShown()") is True)
 
+check("Potions at the pull: off by default", L.eval("SG_NS.db.pullPotions") is False)
+
 # 13e. Raid bosses: the game hides the type, UnitIsBossMob says "boss". SG puts the hidden type into picture
 # file names (only <kind><T>-<T> files exist), so the banner, the green button and the list marks only draw
 # on a match. Potions: a bar of the game's own item buttons, and the potion to drink named at the pull.
@@ -1577,6 +1749,8 @@ run('SG_NS:CheckPrompt()')
 check("the normal alert's 'nothing to suggest' doesn't close the banner", raidup())
 run('CLICK(BTN)')
 check("click the button: the list opens", L.eval("LIST():IsShown()") is True)
+check("...attached to the button, no gap", L.eval("LIST().lastPoint[2] == BTN") is True and L.eval("LIST().lastPoint[4]") == 0 and L.eval("LIST().lastPoint[5]") == 0,
+      [L.eval(f"LIST().lastPoint[{i}]") for i in (1, 3, 4, 5)])
 check("list: per creature type your gear, then your potion", L.eval("ROWS()") == "Beast,potion250955,Dragonkin,potion250954", L.eval("ROWS()"))
 r = lambda i, k: L.eval(f"LIST().rows[{i}].{k}.text")
 check("gear row: item, 'Type · bonus', slot", r(1, "name") == "Pip's Skinner" and r(1, "sub").startswith("Beast · +") and r(1, "right") == "Main hand", (r(1, "name"), r(1, "sub"), r(1, "right")))
@@ -1748,7 +1922,7 @@ run('SECRET_ID = SECRET; FIRE("ENCOUNTER_START", SECRET, "Hidden", 14, 20)')
 check("...a hidden encounter ID: nothing kept, no error", L.eval("#SG_NS.UnlistedBosses()") == 2)
 run('OUT = {}')
 G.SlashCmdList.SITUATIONALGEAR("bosses")
-_bl = [L.eval(f"OUT[{i}]") for i in range(1, 5)]
+_bl = [re.sub(r"\|c\w{8}|\|r", "", L.eval(f"OUT[{i}]") or "") for i in range(1, 5)]
 check("/sg bosses prints each boss with its raid, encounter ID and pulls",
       _bl[1] == "  Bandalar, Summit Guardian (x, encounter 3337) - pulled 2 times" and _bl[2] == "  Unknown boss (x, encounter 3488) - pulled 1 time"
       and "slaying potion" in (_bl[3] or ""), _bl)
@@ -1862,8 +2036,19 @@ tl = L.eval('SG_NS.TooltipLines(278930)[1]')
 check("tooltip: a bonus in or on water gets its line", tl is not None and tl[2] == "+2% crit (doubled) while in or on water", tl and tl[2])
 check("tooltip: every bonus item has a line", L.eval("(function() local n = 0 for id in pairs(SG_NS.Items) do if #SG_NS.TooltipLines(id) == 0 then n = n + 1 end end return n end)()") == 0)
 lbl = L.eval("SituationalGearLabel.text.text") or ""
-check("biome label: Forest & Grassland first (your gear has a bonus there), Mountainous as a glyph",
-      lbl == "Forest & Grassland" and L.eval("SituationalGearLabel.extra[1]:IsShown()") is True, lbl)
+check("biome label: Forest & Grassland first (your gear has a bonus there), Mountainous after it",
+      lbl == "Forest & Grassland" and "Mountainous" in lrest(), (lbl, lrest()))
+_w = L.eval("{W.zone, W.sub, W.map, W.inst, W.itype}")
+_w = [_w[i] for i in range(1, 6)]
+run('W.zone = "Hyjal Summit"; W.sub = "Southern Peaks"; W.map = 2981; W.inst = true; W.itype = "raid"; FIRE("ZONE_CHANGED_NEW_AREA"); RUN_TIMERS()')
+check("Hyjal / Southern Peaks: Forest & Grassland first, then Snowy and Mountainous written out",
+      L.eval("SituationalGearLabel.text.text") == "Forest & Grassland" and list(L.eval("SG_NS.Style.BiomesHere()").values()) == ["FOREST", "SNOWY", "MOUNTAIN"]
+      and lrest().index("Snowy") < lrest().index("Mountainous") and lrest().count("\u00b7") == 2, lrest())
+check("Right now names all three: Forest & Grassland, Snowy, Mountainous",
+      (lambda t: t.startswith("Forest & Grassland") and "Snowy" in t and "Mountainous" in t)((run('SG_NS:OpenOptions("now")') or L.eval("SG_NS._optionsUI.biome.name.text")) or ""),
+      L.eval("SG_NS._optionsUI.biome.name.text"))
+run('SG_NS:CloseOptions()' if L.eval("SG_NS.CloseOptions ~= nil") else 'SituationalGearWindow:Hide()')
+run('W.zone, W.sub, W.map, W.inst, W.itype = %s; FIRE("ZONE_CHANGED_NEW_AREA"); RUN_TIMERS()' % ", ".join(repr(v) if isinstance(v, str) else ("nil" if v is None else str(v).lower()) for v in _w))
 run('SG_NS:OpenOptions("now")')
 def nowrow(i, k): return L.eval("SG_NS._optionsUI.biomeRows[%d].%s.text" % (i, k)) or ""
 check("Right now: SG's pick and the other active trinket both listed",

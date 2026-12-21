@@ -300,7 +300,7 @@ local function listRow(i)
   -- rings and trinkets: your two worn ones on the right, click the one to take off (UI.lua's buttons)
   r.slots = { SG.SlotPair.button(r, 22), SG.SlotPair.button(r, 22) }
   r.slots[2]:SetPoint("RIGHT", -12, 6)
-  r.slots[1]:SetPoint("RIGHT", r.slots[2], "LEFT", -8, 0)
+  r.slots[1]:SetPoint("RIGHT", r.slots[2], "LEFT", -18, 0)   -- room for "Top" and "Bottom" side by side
   r.onSlot = function(slot) pick(slot) end
   r.repaint = function()
     local e = r.entry
@@ -373,15 +373,15 @@ local function fillList(o)
   markRows()
   local h = LIST_PAD * 2 + #entries * ROW_H
   list:SetHeight(h)
-  -- beside the button: under it (or above when there's no room), lined up with its outer edge
+  -- against the button, no gap: under it (or above when there's no room), lined up with its outer edge
   list:ClearAllPoints()
   local cx, ux = btn:GetCenter(), UIParent:GetCenter()
   local right = type(cx) == "number" and type(ux) == "number" and cx > ux
   local bottom = btn:GetBottom()
-  local below = not (type(bottom) == "number" and bottom - h - 4 < 0)
+  local below = not (type(bottom) == "number" and bottom - h < 0)
   local p1 = (below and "TOP" or "BOTTOM") .. (right and "RIGHT" or "LEFT")
   local p2 = (below and "BOTTOM" or "TOP") .. (right and "RIGHT" or "LEFT")
-  list:SetPoint(p1, btn, p2, 0, below and -4 or 4)
+  list:SetPoint(p1, btn, p2, 0, 0)
   return #entries
 end
 

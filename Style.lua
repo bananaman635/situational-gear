@@ -13,7 +13,7 @@ local function hex(h) return tonumber(h:sub(1, 2), 16) / 255, tonumber(h:sub(3, 
 S.hex = hex
 S.C = {
   text = { hex("e8e4de") }, sub = { hex("8a8580") }, dim = { hex("5e5a56") }, beige = { hex("b8a68c") },
-  bronze = { hex("dca77f") }, green = { hex("9bd27f") }, name = { hex("d8d4cf") }, red = { hex("d9746a") },
+  bronze = { hex("dca77f") }, bronzeHi = { hex("f2d2b4") }, green = { hex("9bd27f") }, name = { hex("d8d4cf") }, red = { hex("d9746a") },
 }
 S.BIOME = {
   CAVERN = { hex("e39a5a") }, SWAMP = { hex("93bf6a") }, SNOWY = { hex("9fd3f0") }, HAUNTED = { hex("b89be6") },
@@ -208,6 +208,25 @@ end
 
 function S.CurrentBiome()
   return S.BiomesHere()[1]
+end
+
+-- every biome in one line, the first one plain (its glyph is drawn beside it) and the others after a dot, each
+-- with its own glyph: "Forest & Grassland · [snowflake] Snowy · [mountain] Mountainous"
+-- from: start at that biome (the label draws the first one itself and passes 2)
+function S.BiomeLine(list, size, from)
+  local out = {}
+  for i, k in ipairs(list or {}) do
+    if i < (from or 1) then
+      -- drawn by the caller
+    elseif i == 1 then
+      out[1] = S.BiomeLabel(k)
+    else
+      local c = S.BIOME[k] or S.C.text
+      out[#out + 1] = string.format("|cff5e5a56·|r |T%s%s:%d:%d:0:0:32:32:0:32:0:32:%d:%d:%d|t |cffd8d4cf%s|r", S.MEDIA, k, size, size,
+        math.floor(c[1] * 255 + 0.5), math.floor(c[2] * 255 + 0.5), math.floor(c[3] * 255 + 0.5), S.BiomeLabel(k))
+    end
+  end
+  return table.concat(out, "  ")
 end
 
 ------------------------------------------------------------------ controls (settings window)

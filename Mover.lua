@@ -396,7 +396,23 @@ function M.Register(f, key, label, default, opts)
   return e
 end
 
-function M.ResetKey(key) local e = byKey[key]; if e then M.Reset(e) end end
+-- anchored to another element in EllesmereUI's Unlock Mode: EllesmereUI places it, so a reset here would only
+-- move it for a moment before EllesmereUI puts it back. Left alone; remove the anchor there instead.
+function M.AnchoredInEUI(key)
+  local E = registered and eui()
+  if not (E and type(E.IsUnlockAnchored) == "function") then return false end
+  local ok, on = pcall(E.IsUnlockAnchored, "SG_" .. key)
+  return ok and on and true or false
+end
+
+-- true when it went back to its default; false, label when it's anchored in EllesmereUI (left where it is)
+local function resetEntry(e)
+  if M.AnchoredInEUI(e.key) then return false, e.label end
+  M.Reset(e)
+  return true
+end
+
+function M.ResetKey(key) local e = byKey[key]; if e then return resetEntry(e) end end
 
 -- after a Size change: every frame back on its spot, measured in screen units
 function M.RestoreAll()
@@ -408,7 +424,7 @@ end
 
 -- wrappers kept for UI.lua / Label.lua
 function S.Movable(f, key, default, label, opts) return M.Register(f, key, label or key, default, opts) end
-function S.ResetPos(f) for _, e in ipairs(entries) do if e.f == f then M.Reset(e) end end end
+function S.ResetPos(f) for _, e in ipairs(entries) do if e.f == f then return resetEntry(e) end end end
 
 function SG:Unlocked()
   local E = registered and eui()

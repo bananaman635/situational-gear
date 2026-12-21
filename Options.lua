@@ -125,7 +125,7 @@ local function buildNow(page)
     empty:SetPoint("TOPLEFT", 0, y - 4)
     return h, rows, empty
   end
-  ui.biomeHead, ui.biomeRows, ui.biomeEmpty = section("Boosted in this biome")
+  ui.biomeHead, ui.biomeRows, ui.biomeEmpty = section("Boosted here")
   ui.targetHead, ui.targetRows, ui.targetEmpty = section("Boosted against your target")
 end
 
@@ -188,11 +188,12 @@ end
 
 local function refreshNow()
   local ctx = SG.ctx or {}
-  local key = S.CurrentBiome()
+  local here = S.BiomesHere()
+  local key = here[1]
   local b = ui.biome
   if key then
     S.SetGlyph(b.glyph, key, true)
-    b.name:SetText(S.BiomeLabel(key))
+    b.name:SetText(S.BiomeLine(here, 14))
   else
     b.glyph:Hide()
     b.name:SetText(ctx.ready and "No biome here" or "Finding out where you are")
@@ -322,7 +323,7 @@ local function buildDisplay(page)
   ui.badges = S.Switch(page, function(v) SG.db.bagBadges = v; if SG.RefreshBadges then SG:RefreshBadges() end end)
   y = row(page, y, "Bonus icons on bag items", "The biome or creature type, so you don't sell or delete them. Baganator, atrocityEssentials, EllesmereUI and the default bags.", ui.badges)
   ui.tooltip = S.Switch(page, function(v) SG.db.tooltipLine = v end)
-  y = row(page, y, "Biome line in tooltips", "Works with every bag addon.", ui.tooltip)
+  y = row(page, y, "Bonus numbers in tooltips", "Writes the real numbers into the item's green line, and whether it's active. Works with every bag addon.", ui.tooltip)
   ui.bagTab = S.Switch(page, function(v)
     SG.db.bagTab = v and true or false
     if not v then SG:SetHighlight(false) end
@@ -344,9 +345,18 @@ local function buildDisplay(page)
   ui.unlock:SetScript("OnClick", function() SG:SetUnlocked(not SG:Unlocked()); SG:RefreshOptions() end)
   ui.resetPos = S.Button(ctl, "Reset", 80)
   ui.resetPos:SetPoint("RIGHT", ui.unlock, "LEFT", -8, 0)
+  -- the alert and label back to their default spots. Anything anchored in EllesmereUI is left where it is
+  -- (EllesmereUI would put it straight back).
   ui.resetPos:SetScript("OnClick", function()
-    SG:ResetPopupPosition()
-    if SG.ResetLabelPosition then SG:ResetLabelPosition() end
+    local kept = {}
+    for _, fn in ipairs({ SG.ResetPopupPosition, SG.ResetLabelPosition }) do
+      local ok, label = fn(SG)
+      if ok == false and label then kept[#kept + 1] = label end
+    end
+    if #kept > 0 then
+      SG:Print("%s %s anchored in EllesmereUI, so %s where EllesmereUI puts %s. Remove the anchor in EllesmereUI's Unlock Mode to reset %s.",
+        table.concat(kept, " and "), #kept > 1 and "are" or "is", #kept > 1 and "they stay" or "it stays", #kept > 1 and "them" or "it", #kept > 1 and "them" or "it")
+    end
   end)
   ui.size = S.Slider(page, S.SIZE_MIN, S.SIZE_MAX, 160, "%d%%", function(v)
     SG.db.size = v

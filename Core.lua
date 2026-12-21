@@ -19,16 +19,31 @@ local DEFAULTS = {
   bankPanel = true,   -- list your bonus gear when you open the bank
   charTab = true,     -- the Gear sets tab on the character panel
   raidBoss = "ask",   -- raid bosses (type hidden by the game): "ask" lights the raid button and shows the banner, "off"
-  pullPotions = true, -- raid bosses: the potion bar, and naming the slaying potion to drink when the fight starts
+  pullPotions = false, -- raid bosses: the potion bar, and naming the slaying potion to drink when the fight starts (off until you turn it on)
   size = 100,         -- Display > Size: everything SG draws at 100, 115 or 130 %
   targetTypes = "raids", -- creature-type bonuses: "raids" (raid bosses, through the raid button) or "world" (also
                          -- elites, rares and world bosses you target in the open world)
   bossLog = {},       -- [encounterID] = { n = name, z = raid, c = pulls, last = date }: raid bosses pulled whose type SG doesn't know (/sg bosses)
 }
 
+-- Chat lines are all bronze so they stand out from the white and yellow of
+-- other chat: an "SG ·" tag, then the message in light bronze. Coloured parts
+-- (item links, names) end with |r, which would drop back to white, so the
+-- bronze is put back after each one.
+local CHAT_TAG, CHAT_BODY = "|cfff0a868SG|r|cff8a6a50 \194\183 |r", "|cfff2d2b4"
+local function bronze(msg)
+  return CHAT_BODY .. (tostring(msg):gsub("|r", "|r" .. CHAT_BODY)) .. "|r"
+end
+
 function SG:Print(fmt, ...)
   local msg = select("#", ...) > 0 and string.format(fmt, ...) or fmt
-  print("|cffe6c35a[SG]|r " .. msg)
+  print(CHAT_TAG .. bronze(msg))
+end
+
+-- A follow-on line under an SG:Print (indented lists), in the same bronze.
+function SG:PrintMore(fmt, ...)
+  local msg = select("#", ...) > 0 and string.format(fmt, ...) or fmt
+  print(bronze(msg))
 end
 
 function SG:Debug(fmt, ...)

@@ -292,10 +292,10 @@ function SG:PrintBossLog()
   end
   SG:Print("raid bosses you pulled whose type SG doesn't know yet:")
   for _, e in ipairs(list) do
-    print(string.format("  %s (%s, encounter %d) - pulled %d time%s%s", e.n or "Unknown boss", e.z or "unknown raid", e.id,
+    SG:PrintMore(string.format("  %s (%s, encounter %d) - pulled %d time%s%s", e.n or "Unknown boss", e.z or "unknown raid", e.id,
       e.c, e.c == 1 and "" or "s", e.last and (", last " .. e.last) or ""))
   end
-  print("  Check each one's type in its tooltip: a Beast, Demon or Elemental gets a slaying potion at the pull once it's added. /sg bosses clear empties this list.")
+  SG:PrintMore("  Check each one's type in its tooltip: a Beast, Demon or Elemental gets a slaying potion at the pull once it's added. /sg bosses clear empties this list.")
 end
 
 SG:On("ENCOUNTER_START", function(_, encounterID, encounterName) SG.LogBoss(encounterID, encounterName) end)

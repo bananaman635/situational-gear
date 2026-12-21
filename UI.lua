@@ -134,10 +134,31 @@ local function build()
   f.swapFade = f.swap.text:CreateAnimationGroup()
   local fin = f.swapFade:CreateAnimation("Alpha")
   fin:SetFromAlpha(0); fin:SetToAlpha(1); fin:SetDuration(0.32); fin:SetSmoothing("OUT")
-  f.swap.hl = S.Fill(f.swap, 1, 1, 1, 0.05, "BORDER"); f.swap.hl:Hide()
+  -- the button's column: a faint fill and a hairline down its left edge at rest; pointed at (or while the Choose
+  -- list is open) it fills with soft bronze and the word lightens. "Equipped" / "Undone" keep the resting column.
+  f.swap.bg = S.Fill(f.swap, 1, 1, 1, 0.03, "BACKGROUND")
+  f.swap.hl = S.Fill(f.swap, C.bronze[1], C.bronze[2], C.bronze[3], 0.16, "BORDER"); f.swap.hl:Hide()
+  f.swap.edge = f.swap:CreateTexture(nil, "ARTWORK")
+  f.swap.edge:SetTexture(S.WHITE)
+  f.swap.edge:SetPoint("TOPLEFT"); f.swap.edge:SetPoint("BOTTOMLEFT")
+  f.swap.edge:SetWidth(1)
+  function f.swap:Paint()
+    local live = (self.text:GetText() or "") ~= ""
+    local on = live and not f.done and not f.sample and (self.over or (f.group and f.list and f.list:IsShown())) and true or false
+    self.bg:SetShown(live and not on)
+    self.hl:SetShown(on)
+    self.edge:SetShown(live)
+    if on then
+      self.edge:SetVertexColor(C.bronze[1], C.bronze[2], C.bronze[3], 0.5)
+      self.text:SetTextColor(C.bronzeHi[1], C.bronzeHi[2], C.bronzeHi[3])
+    else
+      self.edge:SetVertexColor(1, 1, 1, 0.09)
+      if live and not f.done then self.text:SetTextColor(C.beige[1], C.beige[2], C.beige[3]) end
+    end
+  end
   -- the x shows while the mouse is anywhere on the alert, Equip included (it takes the mouse from the alert)
-  f.swap:SetScript("OnEnter", function(self) if not f.done then self.hl:Show() end f.later:SetAlpha(1) end)
-  f.swap:SetScript("OnLeave", function(self) self.hl:Hide(); if not f:IsMouseOver() then f.later:SetAlpha(0) end end)
+  f.swap:SetScript("OnEnter", function(self) self.over = true; self:Paint(); f.later:SetAlpha(1) end)
+  f.swap:SetScript("OnLeave", function(self) self.over = nil; self:Paint(); if not f:IsMouseOver() then f.later:SetAlpha(0) end end)
   f.swap:SetScript("OnClick", function()
     if f.done or f.sample then return end
     if f.note then SG:UndoNote(); return end
@@ -211,7 +232,7 @@ local function build()
       if self.list then self.list:Hide() end
       self.icon:SetTexture(134400)
       self.name:SetText("Situational Gear"); self.name:SetTextColor(C.text[1], C.text[2], C.text[3])
-      self.sub:SetText("Alert position"); self.subTail:SetText(""); self.swap.text:SetText(""); self.swap:SetWidth(PAD)
+      self.sub:SetText("Alert position"); self.subTail:SetText(""); self.swap.text:SetText(""); self.swap:SetWidth(PAD); self.swap:Paint()
       self:SetAlpha(1)
       self:Show()
     elseif not on and self.sample then
@@ -667,6 +688,9 @@ local function buildList()
   l.edge = S.Border(l, 1, 1, 1, 0.06)          -- [1] top, [2] bottom: the side touching the alert is left off
   l.rows = {}
   l:Hide()
+  -- Choose stays lit while its list is open
+  l:SetScript("OnShow", function() f.swap:Paint() end)
+  l:SetScript("OnHide", function() f.swap:Paint() end)
   f.list = l
 end
 
@@ -676,10 +700,11 @@ SG.SlotPair = { slots = pairOf, button = slotButton, paint = paintSlots }
 function SG:ToggleAlertList()
   if not f or not f.group or f.sample then return end
   if not f.list then buildList() end
-  if f.list:IsShown() then f.list:Hide(); return end
+  if f.list:IsShown() then f.list:Hide(); f.swap:Paint(); return end
   if GameTooltip then GameTooltip:Hide() end
   fillList()
   f.list:Show()
+  f.swap:Paint()
 end
 
 function SG:AlertListShown() return f and f.list and f.list:IsShown() and f:IsShown() and true or false end
@@ -751,6 +776,7 @@ function SG:ShowPopup(recs)
   end
   f.swap.text:SetTextColor(C.beige[1], C.beige[2], C.beige[3])
   f.swap:SetWidth(math.floor((f.swap.text:GetStringWidth() or 32) + PAD * 2 + 0.5))
+  f.swap:Paint()
 
   if not wasShown and SG.db.sound and PlaySound then   -- one soft ping, only when it first appears
     pcall(PlaySound, (SOUNDKIT and SOUNDKIT.TELL_MESSAGE) or 3081)
@@ -768,7 +794,7 @@ function SG:PopupResult(ok)
   f.swap.text:SetText("Equipped")
   f.swap.text:SetTextColor(C.green[1], C.green[2], C.green[3])
   f.swap:SetWidth(math.floor((f.swap.text:GetStringWidth() or 48) + PAD * 2 + 0.5))
-  f.swap.hl:Hide()
+  f.swap:Paint()
   if f.swapFade then f.swapFade:Stop(); f.swapFade:Play() end
   if f.flashAnim then f.flashAnim:Stop(); f.flashAnim:Play() end
   C_Timer.After(1.6, function() if f.done then f.done, f.test = nil, nil; leave() end end)
@@ -790,7 +816,7 @@ function SG:PopupShown() return f and f:IsShown() and not f.sample and not f.don
 function SG:ResetPopupPosition()
   if SG.db then SG.db.popupPos = nil end   -- where 1.0.0-rc3 and older saved it
   if not f then build() end
-  S.ResetPos(f)
+  return S.ResetPos(f)
 end
 
 ------------------------------------------------------------------ notes: what an automatic swap did
@@ -878,6 +904,7 @@ function SG:ShowNote(note)
   f.swap.text:SetText(note.undo and "Undo" or "")
   f.swap.text:SetTextColor(C.beige[1], C.beige[2], C.beige[3])
   f.swap:SetWidth(note.undo and math.floor((f.swap.text:GetStringWidth() or 28) + PAD * 2 + 0.5) or PAD)
+  f.swap:Paint()
 
   f.noteLeft = NOTE_TIME
   f.timer:SetWidth(f.panel:GetWidth() or 250)
@@ -899,7 +926,7 @@ function SG:UndoNote()
     local c = ok and C.green or C.red
     f.swap.text:SetTextColor(c[1], c[2], c[3])
     f.swap:SetWidth(math.floor((f.swap.text:GetStringWidth() or 48) + PAD * 2 + 0.5))
-    f.swap.hl:Hide()
+    f.swap:Paint()
     if f.swapFade then f.swapFade:Stop(); f.swapFade:Play() end
     C_Timer.After(1.6, function() if f.note == note then f.done = nil; SG._clearNote(); leave() end end)
   end

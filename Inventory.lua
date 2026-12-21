@@ -259,8 +259,8 @@ function SG:ListItems()
   local header
   for _, r in ipairs(inv.list) do
     local h = r.where.equipped and "Equipped" or "In bags"
-    if h ~= header then print("  " .. h .. ":"); header = h end
-    print(string.format("    %s - %s", r.link or r.name, SG:DescribeItem(r)))
+    if h ~= header then SG:PrintMore("  " .. h .. ":"); header = h end
+    SG:PrintMore(string.format("    %s - %s", r.link or r.name, SG:DescribeItem(r)))
   end
-  if inv.pending > 0 then print(string.format("  (%d item(s) still loading, run /sg items again in a moment)", inv.pending)) end
+  if inv.pending > 0 then SG:PrintMore(string.format("  (%d item(s) still loading, run /sg items again in a moment)", inv.pending)) end
 end

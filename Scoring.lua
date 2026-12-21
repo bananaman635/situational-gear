@@ -583,9 +583,9 @@ SG.SLOTNAME = SLOTNAME
 function SG:PrintBest()
   local recs, sit = SG:Recommend()
   SG:Print("Situation: %s", sit.label ~= "" and sit.label or "nothing special")
-  if #recs == 0 then print("  No bonus in your bags is active right now.") return end
+  if #recs == 0 then SG:PrintMore("  No bonus in your bags is active right now.") return end
   for _, r in ipairs(recs) do
-    print(string.format("  %s: equip %s%s - %s%s", SLOTNAME[r.slot] or r.slot, r.item.link or r.item.name or "?",
+    SG:PrintMore(string.format("  %s: equip %s%s - %s%s", SLOTNAME[r.slot] or r.slot, r.item.link or r.item.name or "?",
       r.replacesLink and (" instead of " .. r.replacesLink) or "", table.concat(r.why or {}, ", "), r.note and (" (" .. r.note .. ")") or ""))
   end
 end

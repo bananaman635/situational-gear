@@ -836,8 +836,409 @@ function SG.TooltipLines(id)
   return out
 end
 
+------------------------------------------------------------------ the bonus written into the game's own green line
+-- "Equip: Increases damage and healing ... by up to 8. This effect is tripled in Forest and Grassland areas." becomes
+-- "Equip: ... by up to 8. 24 in Forest and Grassland areas. (Inactive)" with the second part grey, or, in a forest,
+-- "Equip: ... by up to 24 in Forest and Grassland areas. 8 elsewhere. (Active)" with the 24 in white.
+-- Only the line's text changes: the font and size stay the tooltip's own. A wording SG doesn't recognise keeps the
+-- game's sentence, with the part that isn't on in grey.
+local GREY, WHITE = "|cff808080", "|cffffffff"
+local MULT = { doubled = 2, tripled = 3, quadrupled = 4 }
+local PREFIXES = { ["Equip"] = true, ["Use"] = true, ["Chance on hit"] = true }
+-- words the game uses for each condition (lower case)
+local COND_WORDS = {
+  FOREST = { "forest" }, SNOWY = { "snowy" }, MOUNTAIN = { "mountainous" }, SWAMP = { "swamp" }, HAUNTED = { "haunted" },
+  CAVERN = { "cavern", "underground" }, STRONGHOLD = { "stronghold", "cities" }, WASTELAND = { "wasteland" },
+  DESERT = { "desert" }, VOLCANIC = { "volcanic" }, NIGHT = { "night" }, DAY = { "during the day" }, WATER = { "water" },
+  SPRING = { "spring" }, SUMMER = { "summer" }, AUTUMN = { "autumn" }, WINTER = { "winter" },
+}
+local ELSEWHERE = { NIGHT = "during the day", DAY = "at night", WATER = "out of water" }
+
+local function fmtNum(v)
+  if v == math.floor(v) then return tostring(math.floor(v)) end
+  return (string.format("%.1f", v):gsub("%.0$", ""))
+end
+
+-- every number in the text: { s, e (incl. a "%"), v, pct, after }
+local function numbers(text)
+  local t, i = {}, 1
+  while true do
+    local s, e = text:find("%d+", i)
+    if not s then break end
+    if text:sub(e + 1, e + 1) == "." and text:sub(e + 2, e + 2):match("%d") then e = select(2, text:find("^%d+", e + 2)) end
+    local v = tonumber(text:sub(s, e))
+    local pct = text:sub(e + 1, e + 1) == "%"
+    if pct then e = e + 1 end
+    t[#t + 1] = { s = s, e = e, v = v, pct = pct, after = text:sub(e + 1):lower() }
+    i = e + 1
+  end
+  return t
+end
+local function isTime(n)
+  local a = n.after
+  return n.pct == false and (a:find("^%s*sec") or a:find("^%s*min") or a:find("^%s*yd") or a:find("^%s*yard") or a:find("^%s*hour")) and true or false
+end
+local function isDamage(n)
+  local a = n.after
+  return (a:find("^%s+[%a%-]*%s*damage") or a:find("^%s+to%s+%d+%s+[%a%-]*%s*damage") or a:find("^%s+life")) and true or false
+end
+local function show(n, v) return fmtNum(v) .. (n.pct and "%" or "") end
+
+-- the values as words: "24", "44 and 14", "168 to 252"
+local function listOf(text, picked, vals)
+  local w = {}
+  for k, n in ipairs(picked) do
+    w[#w + 1] = vals[k]
+    if k < #picked then
+      local between = text:sub(n.e + 1, picked[k + 1].s - 1)
+      w[#w + 1] = between:match("^%s+to%s+$") and " to " or " and "
+    end
+  end
+  return table.concat(w)
+end
+
+-- the text with the picked numbers replaced (white when asked)
+local function swapNums(text, picked, vals, white)
+  local out = text
+  for k = #picked, 1, -1 do
+    local n = picked[k]
+    local v = white and (WHITE .. vals[k] .. "|r") or vals[k]
+    out = out:sub(1, n.s - 1) .. v .. out:sub(n.e + 1)
+  end
+  return out
+end
+
+-- main: the sentence(s) that always apply; picked numbers grow to boosted values "where" (in X areas / to Undead)
+local function grown(main, picked, boosted, where, elsewhere)
+  local base = {}
+  for k, n in ipairs(picked) do base[k] = show(n, n.v) end
+  local againstWhere = where:gsub("^to ", "against ")
+  local onMain = swapNums(main, picked, boosted, true):gsub("%.$", "") .. " " .. againstWhere .. "."
+  return {
+    off = { main, listOf(main, picked, boosted) .. " " .. where .. "." },
+    on = { onMain, listOf(main, picked, base) .. " " .. elsewhere .. "." },
+  }
+end
+
+local function pick(main, kind, noun)
+  local p = {}
+  for _, n in ipairs(numbers(main)) do
+    if kind == "chance" then if n.pct then p[1] = n; break end
+    elseif kind == "damage" then if isDamage(n) then p[#p + 1] = n end
+    elseif kind == "additional" then if isDamage(n) and main:sub(1, n.s - 1):find("additional%s+$") then p[#p + 1] = n end
+    elseif kind == "noun" then
+      if n.after:find("^%s+" .. noun) or n.after:find("^%s+to%s+%d+%s+" .. noun) then p[#p + 1] = n end
+    elseif not isTime(n) then p[#p + 1] = n end
+  end
+  return p
+end
+
+local function multiplied(main, kind, mult, where, elsewhere, noun)
+  local p = pick(main, kind, noun)
+  if #p == 0 or not mult then return nil end
+  local b = {}
+  for k, n in ipairs(p) do b[k] = show(n, n.v * mult) end
+  return grown(main, p, b, where, elsewhere)
+end
+
+local function added(main, extra, stat, where, elsewhere)
+  local key = stat:match("(%a+)%s*$")
+  if not key or not main:lower():find(key:lower(), 1, true) then return nil end
+  local p = pick(main, "all")
+  if #p == 0 then return nil end
+  return grown(main, { p[1] }, { show(p[1], p[1].v + extra) }, where, elsewhere)
+end
+
+-- the body split into sentences ("2.5%" and "$d." stay whole)
+local function sentences(body)
+  local t, rest = {}, body
+  while true do
+    local s, r = rest:match("^(.-[%.!])%s+(%S.*)$")
+    if not s then t[#t + 1] = rest; break end
+    t[#t + 1] = s; rest = r
+  end
+  return t
+end
+
+-- a bonus for one stat only, added after the main text: "70 spell damage against Dragonkin."
+local function appended(main, value, stat, where)
+  local tail = value .. " " .. stat .. " " .. where .. "."
+  return { off = { main, tail }, on = { main .. " " .. WHITE .. value .. "|r " .. stat .. " " .. where .. "." } }
+end
+
+-- one condition sentence after the main text: "This effect is tripled in Forest and Grassland areas."
+local function condRule(main, c, elsewhere)
+  -- "This spell damage increase is doubled against Dragonkin." (up to 35 -> 70 spell damage)
+  local st, mw, wh = c:match("^This (.-) increase is (%a+) (against .-)%.$")
+  if st and MULT[mw] then
+    local p = pick(main, "all")[1]
+    if p then return appended(main, show(p, p.v * MULT[mw]), st, wh) end
+  end
+  -- "Grants an additional 18 spell damage against Demons." (up to 18 -> 36 spell damage)
+  local ex
+  ex, st, wh = c:match("^Grants an additional (%d+) (.-) (against .-)%.$")
+  if ex then
+    local p = pick(main, "all")[1]
+    if p then return appended(main, show(p, p.v + tonumber(ex)), st, wh) end
+  end
+  local w, where = c:match("^This effect is (%a+) (.-)%.$")
+  if w then return multiplied(main, "all", MULT[w], where, elsewhere) end
+  w, where = c:match("^Effect and duration are (%a+) (.-)%.$")
+  if w then return multiplied(main, "all", MULT[w], where, elsewhere) end
+  w, where = c:match("^This chance is (%a+) (.-)%.$")
+  if w then return multiplied(main, "chance", MULT[w], where, elsewhere) end
+  for _, pat in ipairs({ "^Deals (%d+) times as much damage (to .-)%.$", "^This effect deals (%d+) times as much damage (to .-)%.$",
+      "^Inflicts (%d+) times as much damage (to .-)%.$" }) do
+    w, where = c:match(pat)
+    if w then return multiplied(main, "damage", tonumber(w), where, elsewhere) end
+  end
+  local who
+  w, who = c:match("^This additional .- deals (%d+) times as much damage (to .-)%.$")
+  if w then return multiplied(main, "additional", tonumber(w), who, elsewhere) end
+  who, w = c:match("^(.-) targets take (%d+)x damage%.$")
+  if who then return multiplied(main, "damage", tonumber(w), "to " .. who .. " targets", elsewhere) end
+  who, w = c:match("^(.-) take (%d+) times as much damage")
+  if who then return multiplied(main, "damage", tonumber(w), "to " .. who, elsewhere) end
+  local phrase
+  phrase, where = c:match("^Number of (.-) is halved (in .-)%.$")
+  if phrase then
+    local r = multiplied(main, "noun", 0.5, where, elsewhere, (phrase:match("^%a+") or ""):lower())
+    if r then                                   -- "3 to 4 spells or attacks in Snowy areas."
+      r.off[2] = r.off[2]:gsub("^([%d%.%% toand]-) (in )", "%1 " .. phrase .. " %2", 1)
+      r.on[2] = r.on[2]:gsub("^([%d%.%% toand]-) (elsewhere)", "%1 " .. phrase .. " %2", 1)
+    end
+    return r
+  end
+  w, where = c:match("^Restores (%d+) times as much (if attacking .-)%.$")
+  if w then return multiplied(main, "all", tonumber(w), where, elsewhere) end
+  w, where = c:match("^Damage is (%a+) (against .-)%.$")
+  if w then return multiplied(main, "damage", MULT[w], where, elsewhere) end
+  local extra, stat
+  extra, stat, where = c:match("^Gain an additional (%d+) (.-) (in .-)%.$")
+  if extra then return added(main, tonumber(extra), stat, where, elsewhere) end
+  extra, where = c:match("^Restores an additional (%d+) Mana per 5 sec (in .-)%.$")
+  if extra then return added(main, tonumber(extra), "Mana", where, elsewhere) end
+  local place
+  place, extra, stat = c:match("^In (.-) areas, gain an additional (%d+) (.-)%.$")
+  if place then return added(main, tonumber(extra), stat, "in " .. place .. " areas", elsewhere) end
+end
+
+-- body without its "Equip:" -> { off = { main, other }, on = { main, other } } or nil. Sentences before the
+-- condition are the main text; sentences after it stay with the main text, before the grey part.
+local function rewrite(body, elsewhere)
+  local ss = sentences(body)
+  for j = 1, #ss do
+    local r
+    if j >= 2 then r = condRule(table.concat(ss, " ", 1, j - 1), ss[j], elsewhere) end
+    if not r then                                  -- "Attack Power by 100, and Attack Power against Undead by an additional 100"
+      local st, who, ex = ss[j]:match("([%a][%a ]-) against ([%a][%a%-]*) by an additional (%d+)")
+      local base
+      if st then st = st:gsub("^and ", ""); base = ss[j]:match(st .. " by (%d+)") end
+      if not st then                               -- "30 Attack Power, and 36 additional Attack Power against Dragonkin"
+        ex, st, who = ss[j]:match("(%d+) additional ([%a][%a ]-) against ([%a][%a%-]*)")
+        if st then base = ss[j]:match("(%d+) " .. st) end
+      end
+      if st and base then
+        r = appended(table.concat(ss, " ", 1, j), fmtNum(tonumber(base) + tonumber(ex)), st, "against " .. who)
+      end
+    end
+    if not r then                                  -- "+12 Attack Power, doubled against Undead targets."
+      local m, w, where = ss[j]:match("^(.-), (%a+) (against .-)%.$")
+      if m and MULT[w] then
+        r = multiplied(m .. ".", "all", MULT[w], where, elsewhere)
+        if r and j > 1 then
+          local head = table.concat(ss, " ", 1, j - 1) .. " "
+          r.off[1], r.on[1] = head .. r.off[1], head .. r.on[1]
+        end
+      end
+    end
+    if r then
+      if j < #ss then
+        local tail = " " .. table.concat(ss, " ", j + 1)
+        r.off[1], r.on[1] = r.off[1] .. tail, r.on[1] .. tail
+      end
+      return r
+    end
+  end
+end
+
+-- which of the item's conditions a line talks about: { keys = {...}, on = bool, elsewhere = "..." } or nil
+local function lineConds(d, text)
+  local low = text:lower()
+  local sit = SG.recs and SG.recs.situation or {}
+  local here = SG.ctx and SG.ctx.biomes or {}
+  local types = sit.types or {}
+  local hit, on, elsewhere = false, false, nil
+  for _, c in ipairs(d.conds or {}) do
+    for _, word in ipairs(COND_WORDS[c] or {}) do
+      if low:find(word, 1, true) then
+        hit = true
+        on = on or (here[c] or (sit.conds and sit.conds[c])) and true or false
+        elsewhere = elsewhere or ELSEWHERE[c] or "elsewhere"
+        break
+      end
+    end
+  end
+  for _, t in ipairs(d.mobs or {}) do
+    local word = SG.TypesPlural and SG.TypesPlural({ t }):lower():gsub("s$", "")
+    if word and word ~= "" and word ~= "?" and low:find(word, 1, true) then
+      hit = true; on = on or (types[t] and types[t] ~= 0) and true or false
+      elsewhere = elsewhere or "against others"
+    end
+  end
+  for _, f in ipairs(d.fams or {}) do
+    local word = famName(f):lower():gsub("s$", ""):gsub(" enemie$", "")
+    if low:find(word, 1, true) then
+      hit = true; on = on or (sit.fams and sit.fams[f]) and true or false
+      elsewhere = elsewhere or "against others"
+    end
+  end
+  if hit then return { on = on, elsewhere = elsewhere or "elsewhere" } end
+end
+
+-- the new text for one tooltip line, or nil to leave it alone
+function SG.BonusLineText(id, text)
+  local d = dataOf(id)
+  if not d or type(text) ~= "string" or text:find("|c", 1, true) then return nil end
+  local prefix, body = text:match("^([%a ]+):%s*(.+)$")
+  if not prefix or not PREFIXES[prefix] then return nil end
+  local cond = lineConds(d, body)
+  if not cond then return nil end
+  local cd = ""
+  local b2, c2 = body:match("^(.-)(%s*%([^()]*Cooldown%))$")
+  if b2 then body, cd = b2, c2 end
+  local r = rewrite(body, cond.elsewhere)
+  local main, other
+  if r then
+    main, other = r[cond.on and "on" or "off"][1], r[cond.on and "on" or "off"][2]
+  elseif #sentences(body) == 1 and not body:lower():find("additional", 1, true) then
+    -- one sentence, all of it depends on the condition ("Increases mount speed by 7% in Desert areas.")
+    if cond.on then
+      local p = pick(body, "all")
+      local v = {}
+      for k, n in ipairs(p) do v[k] = show(n, n.v) end
+      main = swapNums(body, p, v, true)
+    else
+      other = body
+    end
+  else
+    -- a wording SG doesn't know, or only part of a sentence depends on it: the game's text, with the sentences
+    -- about the condition grey (in place) while it isn't on
+    if cond.on or #sentences(body) == 1 then
+      main = body
+    else
+      local w = {}
+      for _, s in ipairs(sentences(body)) do w[#w + 1] = lineConds(d, s) and (GREY .. s .. "|r") or s end
+      main = table.concat(w, " ")
+    end
+  end
+  local out = prefix .. ":"
+  if main then out = out .. " " .. main end
+  if other then out = out .. " " .. GREY .. other .. "|r" end
+  out = out .. " " .. (cond.on and (WHITE .. "(Active)|r") or (GREY .. "(Inactive)|r"))
+  return out .. cd
+end
+
+-- rewrite the item's bonus lines in a tooltip; true if any changed
+local function rewriteLines(tt, id)
+  local name = tt.GetName and tt:GetName()
+  if type(name) ~= "string" or not tt.NumLines then return false end
+  local changed = false
+  for i = 2, tonumber(Safe(tt:NumLines())) or 0 do
+    local fs = _G[name .. "TextLeft" .. i]
+    local text = fs and fs.GetText and Safe(fs:GetText())
+    local new = type(text) == "string" and SG.BonusLineText(id, text)
+    if new then fs:SetText(new); changed = true end
+  end
+  return changed
+end
+
+------------------------------------------------------------------ the label on the right of the item's name
+-- "Forest & Grassland", "Wasteland Â· Haunted", "Night", "Undead": every place or creature type the item's bonus
+-- works in, in its colour. Three or more show as icons, with their names while Shift is held.
+local SEASONS = { SPRING = "Spring", SUMMER = "Summer", AUTUMN = "Autumn", WINTER = "Winter" }
+local LABEL_SEP = "|cff5e5a56 \194\183 |r"
+local function hexOf(c) return string.format("%02x%02x%02x", c[1] * 255, c[2] * 255, c[3] * 255) end
+
+-- { { icon = "|T...|t" or nil, name = "Forest & Grassland", color = "6cc48c" } ... }
+function SG.TooltipTags(id)
+  local d = dataOf(id)
+  local out = {}
+  if not d then return out end
+  local seasons = {}
+  for _, c in ipairs(d.conds or {}) do
+    if S.BIOME[c] then
+      out[#out + 1] = { icon = glyphTag(c), name = S.BiomeLabel(c), color = hexOf(S.BIOME[c]) }
+    elseif c == "NIGHT" or c == "DAY" then
+      out[#out + 1] = { icon = string.format("|T%s%s:12:12|t", S.MEDIA, c), name = c == "NIGHT" and "Night" or "Day", color = hexOf(C.text) }
+    elseif c == "WATER" then
+      out[#out + 1] = { name = "Water", color = hexOf(C.text) }
+    elseif SEASONS[c] then
+      seasons[#seasons + 1] = SEASONS[c]
+    end
+  end
+  if #seasons == 4 then out[#out + 1] = { name = "Every season", color = hexOf(C.text) }
+  else for _, n in ipairs(seasons) do out[#out + 1] = { name = n, color = hexOf(C.text) } end end
+  for _, t in ipairs(d.mobs or {}) do
+    local key = SG.CreatureTypes and SG.CreatureTypes[t]
+    if key then
+      local c = C.text
+      out[#out + 1] = { icon = string.format("|T%s%s:12:12:0:0:32:32:0:32:0:32:%d:%d:%d|t", S.MEDIA, key, c[1] * 255, c[2] * 255, c[3] * 255),
+        name = SG.TypesPlural({ t }), color = hexOf(c) }
+    end
+  end
+  return out
+end
+
+function SG.TooltipTagText(id, names)
+  local tags = SG.TooltipTags(id)
+  if #tags == 0 then return nil end
+  local icons = #tags >= 3 and not names
+  local w = {}
+  for _, t in ipairs(tags) do
+    if icons and t.icon then w[#w + 1] = t.icon
+    else w[#w + 1] = (t.icon and (t.icon .. " ") or "") .. "|cff" .. t.color .. t.name .. "|r" end
+  end
+  return table.concat(w, icons and " " or LABEL_SEP), icons
+end
+
+local function shiftDown() return IsShiftKeyDown and IsShiftKeyDown() and true or false end
+
+-- put the label on the name line's right, unless something already sits there
+local function setTag(tt, id)
+  local name = tt.GetName and tt:GetName()
+  local fs = type(name) == "string" and _G[name .. "TextRight1"]
+  if not fs or not fs.SetText then return end
+  local cur = fs.GetText and Safe(fs:GetText())
+  if cur and cur ~= "" and cur ~= tt.sgTagText then return end
+  local text, icons = SG.TooltipTagText(id, shiftDown())
+  if not text then return end
+  fs:SetText(text)
+  if fs.Show then fs:Show() end
+  tt.sgTagText, tt.sgTagId, tt.sgTagIcons = text, id, #SG.TooltipTags(id) >= 3
+end
+
+-- Shift pressed or let go: swap icons and names on any open tooltip that has three or more
+SG:On("MODIFIER_STATE_CHANGED", function(_, key)
+  if key ~= "LSHIFT" and key ~= "RSHIFT" then return end
+  for _, n in ipairs({ "GameTooltip", "ItemRefTooltip", "ShoppingTooltip1", "ShoppingTooltip2" }) do
+    local tt = rawget(_G, n)
+    if tt and tt.sgTagIcons and tt.sgTagId and tt.IsShown and tt:IsShown() then
+      pcall(setTag, tt, tt.sgTagId)
+      if tt.Show then pcall(tt.Show, tt) end
+    end
+  end
+end)
+
 local function addLines(tt, id)
   if not SG.db or not SG.db.tooltipLine or not id or tt.sgDone == id then return end
+  pcall(setTag, tt, id)
+  -- the bonus goes into the game's own line; SG's own block only when no line of the item names it
+  if rewriteLines(tt, id) then
+    tt.sgDone = id
+    if tt.Show then tt:Show() end            -- re-measure: the rewritten line can be longer
+    return
+  end
   local lines = SG.TooltipLines(id)
   if #lines == 0 then return end
   tt.sgDone = id
@@ -857,16 +1258,26 @@ local function idFromTooltip(tt, data)
   end
 end
 
-local function clear(tt) tt.sgDone = nil end
+local function clear(tt) tt.sgDone, tt.sgTagText, tt.sgTagId, tt.sgTagIcons = nil, nil, nil, nil end
+
+-- Every tooltip SG writes in needs its "done" mark wiped when the game empties it, or the same item never gets
+-- SG's lines again in that tooltip (the "Equipped" comparison tooltips show the same worn item over and over).
+local function hookClear(tt)
+  if tt.sgClearHooked or not tt.HookScript then return end
+  tt.sgClearHooked = true
+  tt:HookScript("OnTooltipCleared", clear)
+end
 
 if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and Enum.TooltipDataType then
   TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tt, data)
-    if tt == GameTooltip or tt == ItemRefTooltip or (tt.GetName and tt:GetName() and tt:GetName():find("^ShoppingTooltip")) then
+    local name = tt.GetName and tt:GetName()
+    if tt == GameTooltip or tt == ItemRefTooltip or (type(name) == "string" and name:find("ShoppingTooltip")) then
+      pcall(hookClear, tt)
       pcall(addLines, tt, idFromTooltip(tt, data))
     end
   end)
   for _, tt in ipairs({ rawget(_G, "GameTooltip"), rawget(_G, "ItemRefTooltip") }) do
-    if tt and tt.HookScript then tt:HookScript("OnTooltipCleared", clear) end
+    if tt then hookClear(tt) end
   end
 else
   for _, tt in ipairs({ rawget(_G, "GameTooltip"), rawget(_G, "ItemRefTooltip") }) do

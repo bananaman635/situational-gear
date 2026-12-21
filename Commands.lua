@@ -25,22 +25,22 @@ end
 
 local function help()
   SG:Print("/sg opens the options. Commands:")
-  print("  /sg sets  - open your gear sets")
-  print("  /sg ctx  - show where you are and what you're targeting")
-  print("  /sg debug  - print every context change to chat (toggle)")
-  print("  /sg tag <group>  - remember your target's enemy group (e.g. /sg tag troll)")
-  print("  /sg untag  - forget your target's enemy group")
-  print("  /sg groups  - list enemy groups items care about")
-  print("  /sg items  - list the situational items you're wearing or carrying")
-  print("  /sg best  - what to swap to right now (and why)")
-  print("  /sg popup  - show the alert again (/sg popup reset puts it back at the top of the screen)")
-  print("  /sg test  - show a test alert (again for another biome); /sg test note - a test swap note; /sg test raid - the raid boss banner and button; /sg test pull - the potion at the pull")
-  print("  /sg move  - unlock the alert and biome label to drag them (again to lock)")
-  print("  /sg ignore <item>  - never suggest that item (shift-click Equip on the alert does the same); /sg unignore <item>")
-  print("  /sg slot trinket top|bottom|auto  - which trinket comes off when SG swaps one in (same for ring)")
-  print("  /sg auto on|off  - let SG equip the best gear itself, out of combat (default off)")
-  print("  /sg bosses  - raid bosses you pulled whose type SG doesn't know yet (/sg bosses clear empties it)")
-  print("  /sg about  - version, data build and credits")
+  SG:PrintMore("  /sg sets  - open your gear sets")
+  SG:PrintMore("  /sg ctx  - show where you are and what you're targeting")
+  SG:PrintMore("  /sg debug  - print every context change to chat (toggle)")
+  SG:PrintMore("  /sg tag <group>  - remember your target's enemy group (e.g. /sg tag troll)")
+  SG:PrintMore("  /sg untag  - forget your target's enemy group")
+  SG:PrintMore("  /sg groups  - list enemy groups items care about")
+  SG:PrintMore("  /sg items  - list the situational items you're wearing or carrying")
+  SG:PrintMore("  /sg best  - what to swap to right now (and why)")
+  SG:PrintMore("  /sg popup  - show the alert again (/sg popup reset puts it back at the top of the screen)")
+  SG:PrintMore("  /sg test  - show a test alert (again for another biome); /sg test note - a test swap note; /sg test raid - the raid boss banner and button; /sg test pull - the potion at the pull")
+  SG:PrintMore("  /sg move  - unlock the alert and biome label to drag them (again to lock)")
+  SG:PrintMore("  /sg ignore <item>  - never suggest that item (shift-click Equip on the alert does the same); /sg unignore <item>")
+  SG:PrintMore("  /sg slot trinket top|bottom|auto  - which trinket comes off when SG swaps one in (same for ring)")
+  SG:PrintMore("  /sg auto on|off  - let SG equip the best gear itself, out of combat (default off)")
+  SG:PrintMore("  /sg bosses  - raid bosses you pulled whose type SG doesn't know yet (/sg bosses clear empties it)")
+  SG:PrintMore("  /sg about  - version, data build and credits")
 end
 
 SLASH_SITUATIONALGEAR1 = "/sg"
@@ -104,7 +104,7 @@ SlashCmdList.SITUATIONALGEAR = function(msg)
     else
       SG:Print("swapping in a trinket takes off %s.", SG:ReplaceText("TRINKET"))
       SG:Print("swapping in a ring takes off %s.", SG:ReplaceText("FINGER"))
-      print("  change it with /sg slot trinket top|bottom|auto (or ring), or in the options (/sg)")
+      SG:PrintMore("  change it with /sg slot trinket top|bottom|auto (or ring), or in the options (/sg)")
     end
   elseif cmd == "auto" then
     local a = rest:lower()
@@ -112,11 +112,13 @@ SlashCmdList.SITUATIONALGEAR = function(msg)
     elseif a == "off" then SG.char.autoSwap = nil; SG:Print("auto-swap off: SG asks with the alert.")
     else SG:Print("auto-swap is %s. /sg auto on or /sg auto off", SG.char.autoSwap and "on" or "off") end
   elseif cmd == "popup" then
-    if rest:lower() == "reset" then SG:ResetPopupPosition(); SG:Print("alert moved back to the top of the screen")
+    if rest:lower() == "reset" then
+      if SG:ResetPopupPosition() == false then SG:Print("the alert is anchored in EllesmereUI, so it stays where EllesmereUI puts it. Remove its anchor in EllesmereUI's Unlock Mode to move it.")
+      else SG:Print("alert moved back to its default spot") end
     else
       wipe(SG.swap.dismissed)
       if SG.RefreshRecommendation then SG.RefreshRecommendation("popup") end
-      SG:CheckPrompt()
+      SG:CheckPrompt(true)
       if not SG:PopupShown() then SG:Print("nothing to swap right now") end
     end
   elseif cmd == "move" or cmd == "unlock" or cmd == "lock" then
@@ -146,7 +148,7 @@ SlashCmdList.SITUATIONALGEAR = function(msg)
   elseif cmd == "about" then
     local d = SG.DataVersion
     SG:Print("Situational Gear %s - data for build %s (generated %s)", tostring(SG.version), d.build, d.generated)
-    print("  Biome and area data: WoW: Forever game files. Item data: wowsims/forever (MIT), https://github.com/wowsims/forever")
+    SG:PrintMore("  Biome and area data: WoW: Forever game files. Item data: wowsims/forever (MIT), https://github.com/wowsims/forever")
   else
     help()
   end

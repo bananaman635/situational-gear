@@ -248,14 +248,46 @@ local function alertRecs(recs)
 end
 SG._alertRecs = alertRecs
 
--- Decide what the popup should show right now. Called after the debounce, and after combat.
-function SG:CheckPrompt()
+-- When the alert appears: only when a bonus turns on (a bag item's bonus switches on: you walked into its biome,
+-- targeted its creature type in a raid, or picked one up there) or turns off on gear SG put on (the offer to put
+-- your usual item back). An alert that's up follows every change; one that's gone (closed, equipped, hidden by a
+-- fight) doesn't come back on its own. Nothing is checked in combat or on a flight path, so what changed during
+-- one is compared with how it was before: a bonus that came on mid-fight shows once afterwards, and landing
+-- in the biome you took off from shows nothing.
+local seen = {}           -- what was on offer at the last check: on = { [id] = true } bonus items, back = put-back items
+
+local function offerSets(recs)
+  local on, back = {}, {}
+  for _, c in ipairs(recs and (recs.choices or recs.list) or {}) do
+    if c.item.original then back[c.item.id] = true else on[c.item.id] = true end
+  end
+  return on, back
+end
+
+local function anyNew(now, before)
+  for id in pairs(now) do if not (before and before[id]) then return true end end
+  return false
+end
+
+local function onTaxi() return type(UnitOnTaxi) == "function" and Safe(UnitOnTaxi("player")) == true end
+SG.OnTaxi = onTaxi
+
+function SG.ForgetOffers() wipe(seen) end
+
+-- Decide what the popup should show right now. Called after the debounce, after combat and after a flight.
+-- force: show it whatever changed (/sg popup asks for it)
+function SG:CheckPrompt(force)
   SG.swap.waiting = nil
   if InCombatLockdown() then SG:HidePopup(true, true); return end
+  if onTaxi() then return end                                  -- looked at again when you land
   local recs = SG.recs and alertRecs(SG.recs)
+  local on, back = offerSets(recs)
+  local fresh = anyNew(on, seen.on) or anyNew(back, seen.back)
+  seen.on, seen.back = on, back
   if not recs or #recs.list == 0 then SG.swap.current = nil; SG:HidePopup(); return end
   -- keyed on every choice, so "not now" covers the whole list, and another item turning up asks again
   local key = SG.RecsKey(recs.choices or recs.list, recs.situation)
+  if fresh then SG.swap.dismissed[key] = nil end               -- closing it lasts until its bonus comes on again
   if SG.swap.dismissed[key] then SG:HidePopup(); return end
   SG.swap.current = { recs = recs, key = key }
   if SG.char.autoSwap then
@@ -282,7 +314,7 @@ function SG:CheckPrompt()
     return
   end
   if SG.db.popupOff then SG:HidePopup(); return end
-  SG:ShowPopup(recs)
+  if fresh or force or SG:PopupShown() then SG:ShowPopup(recs) end
 end
 
 local function schedule()
@@ -325,3 +357,5 @@ SG:On("PLAYER_REGEN_ENABLED", function()
   if SG.RefreshRecommendation then SG.RefreshRecommendation("combat ended") end
   schedule()
 end)
+-- landed (a flight path ends by giving you control back)
+SG:On("PLAYER_CONTROL_GAINED", function() if not onTaxi() then schedule() end end)
