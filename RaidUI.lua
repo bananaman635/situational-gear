@@ -13,7 +13,7 @@
 --  * Pick list: your best gear for each creature type, and your slaying potions. The match is marked green.
 --  * Potion bar: your slaying potions beside the raid button. They're the game's own item buttons, so they
 --    work in combat.
---  * At the pull: the game names the encounter, so SG knows the boss's type (Data/RaidBosses.lua). The alert
+--  * At the pull: the game names the encounter, so SG knows the boss's type (Data/RaidBosses.lua or /sg boss). The alert
 --    spot names the potion to drink and it glows on the bar. Off with "Potions at the pull".
 -- The raid button and potion bar are only shown, hidden or moved out of combat (the game's rule for item
 -- buttons, which the bar is anchored to). In combat only their pictures, counts and glow change.
@@ -647,8 +647,9 @@ function SG:PullPromptShown() return prompt and prompt:IsShown() and true or fal
 
 -- the potion for this boss, or nil (Potions at the pull off, unknown boss, none in your bags)
 function SG.PullPotion(encounterID)
+  -- a type you gave before the pull is already saved: Raid.lua's ENCOUNTER_START runs first (it loads first)
   if not SG.db or SG.db.pullPotions == false or not SG.InRaid() then return nil end
-  local t = SG.RaidBosses and SG.RaidBosses[encounterID]
+  local t = SG.BossType(encounterID)
   if not t then return nil end
   for _, id in ipairs(SG.CONSUMABLE_ORDER or {}) do
     local d = SG.Consumables[id]

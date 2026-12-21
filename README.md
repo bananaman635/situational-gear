@@ -23,7 +23,7 @@ Lots of Forever gear gets a bonus in certain biomes (swamps, forests, caves...) 
 - **Gear sets:** name a set and pick its bonus gear from what you're wearing, your bags or your bank. **Equip set** puts it on; the rest of your gear is left alone.
 - **Gear sets tab on the character panel:** a star tab next to the equipment manager. Equip a set, see which slots it changes, and make or edit sets without leaving the panel.
 
-**Moving them:** `/sg` > Display > Move frames > **Unlock** (or `/sg move`). With EllesmereUI, this opens EllesmereUI's own Unlock Mode, where the alert, label and raid button sit under "Situational Gear" with its grid, snapping, anchoring and coordinates. Without it, SG shows its own grid with snapping (hold Shift to drag freely), each frame's anchor and coordinates, an anchor picker and X / Y boxes. Arrow keys nudge 1 px (Shift: 10).
+**Moving them:** `/sg` > Display > Move frames > **Unlock**. With EllesmereUI, this opens EllesmereUI's own Unlock Mode, where the alert, label and raid button sit under "Situational Gear" with its grid, snapping, anchoring and coordinates. Without it, SG shows its own grid with snapping (hold Shift to drag freely), each frame's anchor and coordinates, an anchor picker and X / Y boxes. Arrow keys nudge 1 px (Shift: 10).
 
 **Test alert:** `/sg` > Alerts > **Show test** (or `/sg test`) previews the alert with real items, a different biome each time. Nothing is equipped. `/sg test raid` previews the raid button, banner and list with your own gear; `/sg test pull` previews the potion at the pull.
 
@@ -37,9 +37,9 @@ Type `/sg` (or Esc > Options > AddOns > Situational Gear > Open settings):
 - **Gear guide:** every item with a biome or creature-type bonus, grouped by biome or creature type, with its bonus and where it comes from (boss and zone, quest, vendor, reputation, crafting). Search by item, boss or zone. Shows which ones you already have.
 - **Ignored items:** items SG never suggests, with Allow again.
 
-**Boss log:** `/sg bosses` lists the raid bosses you pulled whose creature type SG doesn't know yet (name, raid and encounter ID). Check each one's type in its tooltip and send the Beasts, Demons and Elementals in, so they get a potion at the pull too. `/sg bosses clear` empties it.
+**Boss types:** the game won't tell addons a raid boss's type, but its tooltip shows it to you. Target the boss before the pull and type `/sg boss <type>` (e.g. `/sg boss demon`, or `other`): SG saves it when you pull, and that same pull already gets the potion. During or after a fight it's for the boss you pulled last. SG remembers it: a Beast, Demon or Elemental gets its slaying potion at every pull. Add part of a name to set an older one (`/sg boss demon kazzak`). Nothing asks on its own. `/sg bosses` lists the bosses still unknown and the types you set; `/sg bosses clear` empties the list.
 
-`/sg help` lists the chat commands. You never need them.
+**Chat commands** (you never need them; everything is in `/sg`): `/sg popup` shows the alert again, `/sg test` (`raid`, `pull`) previews, `/sg tag <group>` / `/sg untag` remember your target's enemy group, `/sg boss <type>` sets a raid boss's type, `/sg bosses` is the boss log, `/sg help` lists them.
 
 ## Credits
 Biome and area data from the WoW: Forever game files. Item data from [wowsims/forever](https://github.com/wowsims/forever) (MIT). Raid boss creature types (for the potion at the pull) are kept by hand from the bosses themselves, checked in game.

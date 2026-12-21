@@ -2,9 +2,9 @@
 -- An item qualifies when you're in the biome it's boosted in, your target is in an enemy group you tagged
 -- (/sg tag), or (with Alerts > Creature types on "Open world too") your open-world target's creature type.
 -- Raid bosses' creature types are handled by Raid.lua and the raid button.
--- There is no role or class filter: every active bonus is suggested. /sg ignore (or shift-click) blocks an item.
+-- There is no role or class filter: every active bonus is suggested. Shift-click Equip on the alert blocks an item.
 -- It does NOT judge upgrades: it only says a bonus is active. When the bonus stops, it offers your old item back.
--- Silent: fires RECOMMENDATION_CHANGED for the popup; /sg best prints the current answer.
+-- Silent: fires RECOMMENDATION_CHANGED for the popup.
 local _, SG = ...
 local Safe = SG.Safe
 
@@ -407,7 +407,7 @@ function SG:Recommend(sitIn)
   for _, it in ipairs(SG.inv.list or {}) do cands[#cands + 1] = it end
   for _, it in ipairs(cands) do
     local key = it.where.bag and (it.where.bag .. ":" .. it.where.slot)
-    local ignored = SG.char.ignore and SG.char.ignore[it.id] and not it.original   -- /sg ignore
+    local ignored = SG.char.ignore and SG.char.ignore[it.id] and not it.original   -- shift-clicked on the alert
     if key and not seen[key] and not ignored then
       seen[key] = true
       local r = record(it.id, it.link, function() return C_TooltipInfo.GetBagItem(it.where.bag, it.where.slot) end, it.data)
@@ -449,7 +449,7 @@ function SG:Recommend(sitIn)
           local la, lb = r.data and r.data.limit, other.data and other.data.limit
           return la and lb and la[1] == lb[1] and (la[2] or 1) < 2
         end
-        -- the slot you chose to always swap out (/sg slot, options panel); otherwise the equipped one
+        -- the slot you chose to always swap out (options panel); otherwise the equipped one
         -- whose own bonus is weakest right now, ties going to the lower item level
         local slot = SG:ReplaceSlot(g)
         local chosen = slot ~= nil
@@ -574,24 +574,14 @@ SG.RefreshRecommendation = refresh
 SG:Listen("CONTEXT_CHANGED", function(_, reason) refresh(reason) end)
 SG:Listen("INVENTORY_CHANGED", function() wipe(cache); refresh("inventory") end)
 
------------------------------------------------------------------- /sg best
+------------------------------------------------------------------ slot names (alert, Right now, raid list)
 local SLOTNAME = { [1] = "head", [2] = "neck", [3] = "shoulder", [5] = "chest", [6] = "waist", [7] = "legs", [8] = "feet",
   [9] = "wrist", [10] = "hands", [11] = "top ring", [12] = "bottom ring", [13] = "top trinket", [14] = "bottom trinket", [15] = "back",
   [16] = "main hand", [17] = "off hand", [18] = "ranged" }
 SG.SLOTNAME = SLOTNAME
 
-function SG:PrintBest()
-  local recs, sit = SG:Recommend()
-  SG:Print("Situation: %s", sit.label ~= "" and sit.label or "nothing special")
-  if #recs == 0 then SG:PrintMore("  No bonus in your bags is active right now.") return end
-  for _, r in ipairs(recs) do
-    SG:PrintMore(string.format("  %s: equip %s%s - %s%s", SLOTNAME[r.slot] or r.slot, r.item.link or r.item.name or "?",
-      r.replacesLink and (" instead of " .. r.replacesLink) or "", table.concat(r.why or {}, ", "), r.note and (" (" .. r.note .. ")") or ""))
-  end
-end
-
------------------------------------------------------------------- /sg ignore: never suggest an item
--- arg: an item link (shift-click it into chat) or part of its name, matched against your situational items
+------------------------------------------------------------------ ignore: never suggest an item (shift-click Equip on the alert)
+-- arg: an item ID or link, or part of its name, matched against your situational items
 local function findItem(arg)
   local id = tonumber(arg:match("item:(%d+)") or arg:match("^(%d+)$") or "")
   if id then return id end
@@ -610,13 +600,13 @@ function SG:Ignore(arg, on)
   if arg == "" then
     local names = {}
     for _, n in pairs(SG.char.ignore) do names[#names + 1] = type(n) == "string" and n or "?" end
-    SG:Print("ignored items: %s", #names > 0 and table.concat(names, ", ") or "none. /sg ignore <item> to add one")
+    SG:Print("ignored items: %s", #names > 0 and table.concat(names, ", ") or "none. Shift-click Equip on the alert to add one")
     return
   end
   local id, name = findItem(arg)
   if not id then SG:Print("couldn't find '%s' in your situational items", arg) return end
   name = name or (C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)) or tostring(id)
-  if on then SG.char.ignore[id] = name; SG:Print("SG will never suggest %s (/sg unignore to undo)", name)
+  if on then SG.char.ignore[id] = name; SG:Print("SG will never suggest %s (undo it in /sg > Ignored items)", name)
   else SG.char.ignore[id] = nil; SG:Print("%s can be suggested again", name) end
   if SG.RefreshRecommendation then SG.RefreshRecommendation("ignore") end
 end

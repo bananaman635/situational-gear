@@ -1,6 +1,6 @@
 -- Inventory: finds every situational item you're wearing or carrying.
 -- Known items come from Data/Items.lua; anything else equippable is read from its tooltip (marked guessed).
--- Silent: results are only shown by /sg items. Phase 5 (scoring) reads SG.inv.
+-- Silent: nothing is printed. Phase 5 (scoring) reads SG.inv.
 local _, SG = ...
 local Safe = SG.Safe
 
@@ -201,66 +201,3 @@ SG:On("ITEM_DATA_LOAD_RESULT", function(_, id, ok)
   id = Safe(id)
   if requested[id] then requested[id] = nil; if Safe(ok) then queue(0.5) end end
 end)
-
------------------------------------------------------------------- /sg items
-local STAT_LABEL = {
-  ATTACK_POWER = "attack power", RANGED_ATTACK_POWER = "ranged attack power", SPELL_DAMAGE = "spell damage",
-  HEALING_POWER = "healing", SPIRIT = "spirit", CRIT_RATING = "crit", BLOCK_RATING = "block",
-  SPELL_PIERCING = "spell penetration", FIRE_RESISTANCE = "fire res", FROST_RESISTANCE = "frost res",
-  NATURE_RESISTANCE = "nature res", SHADOW_RESISTANCE = "shadow res", ARCANE_RESISTANCE = "arcane res",
-}
-local function statText(s)
-  local t = {}
-  for k, v in pairs(s) do
-    if not (k == "RANGED_ATTACK_POWER" and s.ATTACK_POWER == v) then
-      t[#t + 1] = string.format("+%s %s", tostring(v), STAT_LABEL[k] or k:lower())
-    end
-  end
-  table.sort(t)
-  return table.concat(t, ", ")
-end
-local function condLabel(c)
-  if SG.Biomes[c] then return SG.Biomes[c].label end
-  return c:sub(1, 1) .. c:sub(2):lower()
-end
-local function typeLabel(ids)
-  local t = {}
-  for _, id in ipairs(ids) do local k = SG.CreatureTypes[id]; t[#t + 1] = k and (k:sub(1, 1) .. k:sub(2):lower()) or tostring(id) end
-  return table.concat(t, "/")
-end
-
-function SG:DescribeItem(r)
-  local d, parts = r.data, {}
-  local function words(s) return SG.BonusLong and SG.BonusLong(s, d.b, d.guessed) or statText(s) end   -- as the item words it
-  if d.area then for _, a in ipairs(d.area) do parts[#parts + 1] = condLabel(a.c) .. ": " .. words(a.s) end end
-  if d.mob then for _, m in ipairs(d.mob) do parts[#parts + 1] = "vs " .. typeLabel(m.c) .. ": " .. words(m.s) end end
-  if not d.area and d.conds then
-    local c = {}
-    for _, k in ipairs(d.conds) do c[#c + 1] = condLabel(k) end
-    parts[#parts + 1] = table.concat(c, " or ") .. " (proc, on-use or % effect: not a fixed bonus)"
-  end
-  if not d.mob and d.mobs then parts[#parts + 1] = "vs " .. typeLabel(d.mobs) .. " (proc, on-use or % effect: not a fixed bonus)" end
-  if d.fams then
-    local f = {}
-    for _, k in ipairs(d.fams) do f[#f + 1] = k:lower():gsub("_", " ") end
-    parts[#parts + 1] = "vs " .. table.concat(f, "/") .. " (needs /sg tag)"
-  end
-  return table.concat(parts, "; ") .. (r.guessed and " [read from tooltip]" or "")
-end
-
-function SG:ListItems()
-  scan()
-  local inv = SG.inv
-  if #inv.list == 0 then
-    SG:Print("no situational items found on you or in your bags%s", inv.pending > 0 and " (some items are still loading, try again in a moment)" or "")
-    return
-  end
-  SG:Print("%d situational item(s):", #inv.list)
-  local header
-  for _, r in ipairs(inv.list) do
-    local h = r.where.equipped and "Equipped" or "In bags"
-    if h ~= header then SG:PrintMore("  " .. h .. ":"); header = h end
-    SG:PrintMore(string.format("    %s - %s", r.link or r.name, SG:DescribeItem(r)))
-  end
-  if inv.pending > 0 then SG:PrintMore(string.format("  (%d item(s) still loading, run /sg items again in a moment)", inv.pending)) end
-end

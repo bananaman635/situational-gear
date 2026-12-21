@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+- **`/sg boss <type>`: set a raid boss's type yourself.** The game hides a boss's type from addons (tested: not even the end-of-fight boss list gives it away), but its tooltip shows it to you. Target the boss before the pull and type `/sg boss demon` (any type, or `other`): it's saved the moment you pull, and that pull already names the potion. During or after a fight it's for the boss you pulled last; add part of a name to set an older one (`/sg boss elemental gloom`). SG remembers it, and a Beast, Demon or Elemental gets its slaying potion at every pull. Your answer wins over SG's own list. Nothing pops up asking. `/sg bosses` now also lists the types you set.
+- **Fewer chat commands:** `/sg` keeps only what you'd use: `/sg` (settings), `/sg popup`, `/sg test` (`raid`, `pull`), `/sg tag` / `/sg untag`, `/sg bosses` and `/sg help`. Removed: `/sg sets`, `ctx`, `debug`, `groups`, `items`, `best`, `ignore`, `unignore`, `slot`, `auto`, `move`, `about`, `popup reset` and `test note`. Each has a place in the settings window (Gear sets, Right now, Ignored items, which trinket and ring come off, Ask / Swap / Off, Move frames and Reset, Test note), and `/sg tag` still lists the enemy groups when you name one it doesn't know. An old command now just shows the short help.
+
 ## 1.2.3
 - **Alerts only when a bonus turns on or off.** The alert now appears when a bonus switches on for an item in your bags (you walk into its biome, target its creature type in a raid, or pick one up there), or when one turns off on gear SG put on (to put your usual item back). Nothing else brings it: it no longer comes back after every fight, and bag changes don't summon it. Closing it lasts until that bonus comes on again (leave the biome and come back).
 - **Fights:** a bonus that comes on mid-fight is shown once, after the fight. An alert you'd already seen doesn't come back.

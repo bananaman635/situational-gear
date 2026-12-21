@@ -5,7 +5,7 @@ SG.version = C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadat
 if not SG.version or SG.version:find("@", 1, true) then SG.version = "dev" end
 
 local DEFAULTS = {
-  debug = false,      -- print context changes to chat (this session only, /sg debug)
+  debug = false,      -- print context changes to chat (this session only; /run SituationalGearDB.debug = true)
   enemyTags = {},     -- [npcID] = enemy group key (e.g. "TROLL"), set with /sg tag
   sound = false,      -- play a sound when the popup appears
   popupOff = false,   -- true: never show the popup (auto-swap still works if it's on)
@@ -24,6 +24,7 @@ local DEFAULTS = {
   targetTypes = "raids", -- creature-type bonuses: "raids" (raid bosses, through the raid button) or "world" (also
                          -- elites, rares and world bosses you target in the open world)
   bossLog = {},       -- [encounterID] = { n = name, z = raid, c = pulls, last = date }: raid bosses pulled whose type SG doesn't know (/sg bosses)
+  bossTypes = {},     -- [encounterID] = { t = creature type ID (0: other, no potion), n = name, z = raid }: types you set with /sg boss
 }
 
 -- Chat lines are all bronze so they stand out from the white and yellow of
@@ -100,7 +101,7 @@ SG:On("ADDON_LOADED", function(_, name)
   SituationalGearDB = SituationalGearDB or {}
   SituationalGearCharDB = SituationalGearCharDB or {}
   applyDefaults(SituationalGearDB, DEFAULTS)
-  SituationalGearDB.debug = false   -- debug lines are for one session only: /sg debug turns them on until you log out
+  SituationalGearDB.debug = false   -- debug lines are for one session only
   SG.db = SituationalGearDB
   SG.char = SituationalGearCharDB
   SG:Fire("LOADED")

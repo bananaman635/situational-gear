@@ -199,7 +199,7 @@ function SG:RefreshContext(reason)
   evaluateTarget(reason or "refresh")
 end
 
------------------------------------------------------------------- description (for /sg ctx and debug)
+------------------------------------------------------------------ description (for debug and Right now)
 function SG:DescribeContext(short)
   local parts = {}
   if not ctx.ready then

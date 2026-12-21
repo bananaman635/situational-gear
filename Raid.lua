@@ -6,7 +6,8 @@
 -- Dungeons are left alone: there the game gives bosses and trash the same answers (tested in Ragefire Chasm).
 --
 -- At the pull the game names the encounter (ENCOUNTER_START, readable), so there SG does know the boss's
--- type (Data/RaidBosses.lua) and names the slaying potion to drink (RaidUI.lua, "Potions at the pull").
+-- type (Data/RaidBosses.lua, or what you set with /sg boss) and names the slaying potion to drink (RaidUI.lua,
+-- "Potions at the pull").
 --
 -- Gear you pick stays on while you're in that raid: no "put it back", no biome swap over it (SG.IsHeld).
 -- After a pick or closing the banner it stays away until the boss fight ends (kill or wipe) or you leave.
@@ -237,7 +238,7 @@ end
 ------------------------------------------------------------------ events
 local lastMap
 SG:Listen("CONTEXT_CHANGED", function(ctx)
-  if not (ctx.inInstance and ctx.instanceType == "raid") then SG.raid.quiet = false end
+  if not (ctx.inInstance and ctx.instanceType == "raid") then SG.raid.quiet = false; SG.raid.pending = nil; SG.raid.inFight = nil end
   if ctx.mapID ~= lastMap then lastMap = ctx.mapID; owned = nil end
   schedule()
 end)
@@ -249,53 +250,165 @@ SG:On("PLAYER_TARGET_CHANGED", function() schedule() end)
 SG:Listen("ALERT_GONE", function() schedule() end)      -- the normal alert or a note left: the banner can come back
 SG:On("ENCOUNTER_END", function()
   SG.raid.quiet = false
+  SG.raid.inFight = nil
   schedule()
 end)
 SG:On("PLAYER_REGEN_ENABLED", function() schedule() end)
 
+------------------------------------------------------------------ boss types: the hand-kept list and yours
+-- The game won't tell addons a raid boss's type, but its tooltip shows it to you. /sg boss <type> saves what you
+-- read there: for the boss you're targeting before the pull (saved when you pull it), otherwise the boss you
+-- pulled last, or one you name. Yours win over Data/RaidBosses.lua.
+-- The type of a boss SG knows: a creature type ID, or nil (no potion for it, or not known). known: true if SG knows.
+function SG.BossType(id)
+  local mine = SG.db and SG.db.bossTypes and SG.db.bossTypes[id]
+  if mine and mine.t then return mine.t ~= 0 and mine.t or nil, true end
+  if SG.RaidBosses[id] then return SG.RaidBosses[id], true end
+  return nil, SG.RaidBossesNoPotion[id] == true
+end
+
 ------------------------------------------------------------------ the boss log (/sg bosses)
--- At the pull the game names the encounter (readable). A raid boss that's on neither list in Data/RaidBosses.lua
--- gets a line: its name, raid and encounter ID, so its type can be checked and added. Only that readable
--- encounter info is kept; the boss's type is never read.
+-- At the pull the game names the encounter (readable). A raid boss SG doesn't know gets a line: its name, raid
+-- and encounter ID, so you can set its type. Only that readable encounter info is kept; the type is never read.
+-- Every raid pull also becomes "the boss you pulled last", which /sg boss <type> sets.
+-- A type you gave before the pull (targeting the boss) is saved for it now.
+function SG.ClaimPendingBoss(id, name, raid)
+  local p = SG.raid.pending
+  if not p or type(id) ~= "number" then return end
+  SG.raid.pending = nil
+  if p.map ~= SG.ctx.mapID then return end
+  SG.db.bossTypes[id] = { t = p.t, n = name, z = raid }
+  SG:Print("%s saved as %s.", name or ("encounter " .. id), p.t == 0 and "other (no potion)" or ("a " .. SG.TypeLabel(p.t)))
+end
+
 local function today() return type(date) == "function" and date("%Y-%m-%d") or nil end
 
 function SG.LogBoss(encounterID, encounterName)
   local id = SG.Safe(encounterID)
   if type(id) ~= "number" or not SG.db or not SG.InRaid() then return end
-  if SG.RaidBosses[id] or SG.RaidBossesNoPotion[id] then return end
+  local name = SG.Safe(encounterName)
+  name = type(name) == "string" and name ~= "" and name or nil
+  local raid = SG.Safe((GetInstanceInfo()))
+  raid = type(raid) == "string" and raid ~= "" and raid or nil
+  SG.db.lastBoss = { id = id, n = name, z = raid }
+  SG.raid.inFight = true
+  SG.ClaimPendingBoss(id, name, raid)
+  if select(2, SG.BossType(id)) then return end
   local log = SG.db.bossLog
   local e = log[id] or {}
   log[id] = e
-  local name = SG.Safe(encounterName)
-  if type(name) == "string" and name ~= "" then e.n = name end
-  local raid = SG.Safe((GetInstanceInfo()))
-  if type(raid) == "string" and raid ~= "" then e.z = raid end
+  e.n = name or e.n
+  e.z = raid or e.z
   e.c = (e.c or 0) + 1
   e.last = today() or e.last
 end
 
--- still unknown: logged, and not added to either list since
+-- still unknown: logged, and no type for it since
 function SG.UnlistedBosses()
   local out = {}
   for id, e in pairs(SG.db and SG.db.bossLog or {}) do
-    if not (SG.RaidBosses[id] or SG.RaidBossesNoPotion[id]) then out[#out + 1] = { id = id, n = e.n, z = e.z, c = e.c or 1, last = e.last } end
+    if not select(2, SG.BossType(id)) then out[#out + 1] = { id = id, n = e.n, z = e.z, c = e.c or 1, last = e.last } end
   end
   table.sort(out, function(a, b) if (a.z or "") ~= (b.z or "") then return (a.z or "") < (b.z or "") end return a.id < b.id end)
   return out
 end
 
 function SG:PrintBossLog()
-  local list = SG.UnlistedBosses()
+  local list, mine = SG.UnlistedBosses(), SG.MyBossTypes()
   if #list == 0 then
-    SG:Print("no unlisted raid bosses pulled yet. SG notes every raid boss you pull whose type it doesn't know.")
+    SG:Print("no raid bosses pulled whose type SG doesn't know. SG notes every raid boss you pull whose type it doesn't know.")
+  else
+    SG:Print("raid bosses you pulled whose type SG doesn't know yet:")
+    for _, e in ipairs(list) do
+      SG:PrintMore(string.format("  %s (%s, encounter %d) - pulled %d time%s%s", e.n or "Unknown boss", e.z or "unknown raid", e.id,
+        e.c, e.c == 1 and "" or "s", e.last and (", last " .. e.last) or ""))
+    end
+    SG:PrintMore("  Check its type in its tooltip, then /sg boss <type> right after the pull (or /sg boss <type> <name>). /sg bosses clear empties this list.")
+  end
+  if #mine > 0 then
+    SG:PrintMore("  Types you set:")
+    for _, e in ipairs(mine) do
+      SG:PrintMore(string.format("    %s (%s): %s", e.n or ("encounter " .. e.id), e.z or "unknown raid", e.t == 0 and "other (no potion)" or SG.TypeLabel(e.t)))
+    end
+  end
+end
+
+-- the types you set, sorted by raid then name
+function SG.MyBossTypes()
+  local out = {}
+  for id, e in pairs(SG.db and SG.db.bossTypes or {}) do
+    if e.t then out[#out + 1] = { id = id, t = e.t, n = e.n, z = e.z } end
+  end
+  table.sort(out, function(a, b) if (a.z or "") ~= (b.z or "") then return (a.z or "") < (b.z or "") end return (a.n or "") < (b.n or "") end)
+  return out
+end
+
+------------------------------------------------------------------ /sg boss <type> [name]
+-- "demon" or "dem" -> 3; "other" or "none" -> 0; anything else -> nil
+local function typeFromWord(w)
+  w = (w or ""):lower()
+  if w == "other" or w == "none" then return 0 end
+  if #w < 3 then return nil end
+  for id, key in pairs(SG.CreatureTypes) do
+    if key:lower():sub(1, #w) == w or key:lower() .. "s" == w then return id end
+  end
+end
+
+-- a boss you name: part of its name, matched against the log, your types and the boss you pulled last
+local function findBoss(words)
+  local q = words:lower()
+  local function hit(n) return type(n) == "string" and n:lower():find(q, 1, true) end
+  local last = SG.db.lastBoss
+  if last and hit(last.n) then return last.id, last.n, last.z end
+  for id, e in pairs(SG.db.bossLog) do if hit(e.n) then return id, e.n, e.z end end
+  for id, e in pairs(SG.db.bossTypes) do if hit(e.n) then return id, e.n, e.z end end
+end
+
+function SG:SetBossType(rest)
+  local word, name = (rest or ""):match("^(%S*)%s*(.-)$")
+  local t = typeFromWord(word)
+  local last = SG.db.lastBoss
+  if not t then
+    if word ~= "" then SG:Print("'%s' isn't a creature type.", word) end
+    SG:Print("/sg boss <type> sets a raid boss's type, read from its tooltip: the boss you're targeting before the pull, otherwise the one you pulled last%s.",
+      last and (" (" .. (last.n or ("encounter " .. last.id)) .. ")") or "")
+    SG:PrintMore("  Types: beast, demon, elemental, dragonkin, giant, humanoid, mechanical, undead, or other. Add a name to set an older one: /sg boss demon kazzak")
     return
   end
-  SG:Print("raid bosses you pulled whose type SG doesn't know yet:")
-  for _, e in ipairs(list) do
-    SG:PrintMore(string.format("  %s (%s, encounter %d) - pulled %d time%s%s", e.n or "Unknown boss", e.z or "unknown raid", e.id,
-      e.c, e.c == 1 and "" or "s", e.last and (", last " .. e.last) or ""))
+  -- targeting a raid boss you haven't pulled: saved for it when you pull it (its name only shows then)
+  local tg = SG.ctx and SG.ctx.target
+  local dead = false
+  if UnitIsDead then local ok, v = pcall(UnitIsDead, "target"); dead = ok and SG.Safe(v) == true end
+  local fighting = SG.raid.inFight
+  if type(IsEncounterInProgress) == "function" then                 -- the game's own answer, if it gives one
+    local ok, v = pcall(IsEncounterInProgress)
+    if ok and type(SG.Safe(v)) == "boolean" then fighting = SG.Safe(v) end
   end
-  SG:PrintMore("  Check each one's type in its tooltip: a Beast, Demon or Elemental gets a slaying potion at the pull once it's added. /sg bosses clear empties this list.")
+  if name == "" and SG.InRaid() and not fighting and tg and tg.boss and tg.hostile ~= false and not tg.player and not dead then
+    SG.raid.pending = { t = t, map = SG.ctx.mapID }
+    SG:Print("the boss you're targeting gets %s when you pull it.", t == 0 and "other (no potion)" or SG.TypeLabel(t))
+    return
+  end
+  local id, n, z
+  if name ~= "" then
+    id, n, z = findBoss(name)
+    if not id then SG:Print("no raid boss called '%s' in your boss log.", name); return end
+  elseif last then
+    id, n, z = last.id, last.n, last.z
+  else
+    SG:Print("pull a raid boss first: /sg boss <type> sets the one you pulled last.")
+    return
+  end
+  SG.db.bossTypes[id] = { t = t, n = n, z = z }
+  local who = n or ("encounter " .. id)
+  local pot
+  for _, pid in ipairs(SG.CONSUMABLE_ORDER or {}) do
+    local d = SG.Consumables[pid]
+    if d and d.t == t then pot = d.n; break end
+  end
+  if t == 0 then SG:Print("%s: other. No potion for it.", who)
+  elseif pot then SG:Print("%s is a %s: SG names your %s at the pull (with Potions at the pull on).", who, SG.TypeLabel(t), pot)
+  else SG:Print("%s is a %s. No slaying potion works on it, so nothing at the pull.", who, SG.TypeLabel(t)) end
 end
 
 SG:On("ENCOUNTER_START", function(_, encounterID, encounterName) SG.LogBoss(encounterID, encounterName) end)
