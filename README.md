@@ -43,3 +43,6 @@ Type `/sg` (or Esc > Options > AddOns > Situational Gear > Open settings):
 
 ## Credits
 Biome and area data from the WoW: Forever game files. Item data from [wowsims/forever](https://github.com/wowsims/forever) (MIT). Raid boss creature types (for the potion at the pull) are kept by hand from the bosses themselves, checked in game.
+
+## Licence
+Copyright (c) 2026 bananaman. All rights reserved: you may install and use Situational Gear, but not copy, modify or redistribute it without permission. See [LICENSE](LICENSE). The wowsims item data stays under its MIT licence.
